@@ -56,6 +56,25 @@
     <!-- Hint -->
     <string name="shortcut">Shortcut has been added.</string>
 
+    <!-- Offline download (mobile) -->
+    <string name="offline_download">Download</string>
+    <string name="offline_download_title">Download episode</string>
+    <string name="offline_download_message">%1$s\n\nLine: %2$s\nQuality: %3$s\nSource: %4$s</string>
+    <string name="offline_download_default_line">Default</string>
+    <string name="offline_download_default_quality">Default</string>
+    <string name="offline_download_source_mp4">MP4</string>
+    <string name="offline_download_source_hls">HLS (on demand)</string>
+    <string name="offline_download_source_direct">Direct link</string>
+    <string name="offline_download_queued">Download started.</string>
+    <string name="offline_download_failed">Download could not start; this source is not supported or is protected.</string>
+    <string name="offline_download_unavailable">Download is available while this episode is playing.</string>
+    <string name="offline_download_unresolved">The playback link is still resolving. Try again in a moment.</string>
+    <string name="offline_download_live">Live sources cannot be downloaded.</string>
+    <string name="offline_download_drm">This source is protected and cannot be downloaded.</string>
+    <string name="offline_download_unsupported_source">This source cannot be downloaded locally. Only direct HTTP(S) MP4 or on-demand HLS is supported.</string>
+    <string name="offline_download_unsupported_multiple">This source combines multiple streams and cannot be downloaded.</string>
+    <string name="offline_download_unsupported_format">This format is not supported for download. Only MP4 and on-demand HLS are supported.</string>
+
     <string-array name="select_background">
         <item>Off</item>
         <item>On</item>

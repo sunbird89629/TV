@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.playback.vod;
 
+import androidx.annotation.Nullable;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaMetadata;
 
@@ -54,6 +55,31 @@ public class VodPlaybackController {
         preloader.clear();
         state.reset();
         clearSkipState();
+    }
+
+    /**
+     * Identity of the episode that is actually playing, or {@code null} while a request is pending
+     * or unresolved. The result is compared against the tag of the player's final resolved spec.
+     */
+    @Nullable
+    public VodDownloadTarget getDownloadTarget() {
+        return state.getPendingRequest() == null ? createDownloadTarget(state.getPlayingRequest()) : null;
+    }
+
+    /**
+     * Identity for an explicit request. Preloading tags its spec with the value for the preloaded
+     * request so a later preload transition still matches the playing request.
+     */
+    @Nullable
+    public VodDownloadTarget createDownloadTarget(@Nullable VodPlayRequest request) {
+        if (request == null || host.isHostFinishing()) return null;
+        Flag flag = state.findFlag(host.getVodKey(), request);
+        Episode episode = state.findEpisode(host.getVodKey(), flag, request);
+        if (flag == null || episode == null) return null;
+        History history = state.getHistory();
+        String name = history == null ? "" : history.getVodName();
+        if (name.isEmpty()) name = host.getVodName();
+        return VodDownloadTarget.create(host.getVodKey(), VodConfig.getUrl(), host.getVodId(), name, flag, episode, state.getQuality(), request.getQualityPosition());
     }
 
     private void clearSkipState() {

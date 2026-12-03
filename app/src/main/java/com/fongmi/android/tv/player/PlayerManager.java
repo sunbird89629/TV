@@ -301,6 +301,21 @@ public class PlayerManager implements ParseCallback {
         return spec != null;
     }
 
+    /**
+     * The final resolved spec, but only when it still belongs to {@code tag}, has no pending
+     * parse, has a resolved URL and is not on the live timeshift path. Callers use this to make
+     * sure a download is based on the exact request that is playing rather than on a pending or
+     * stale result.
+     */
+    @Nullable
+    public PlaySpec getResolvedPlaySpec(@Nullable Object tag) {
+        PlaySpec current = spec;
+        if (tag == null || current == null || !tag.equals(current.getTag())) return null;
+        if (parseJob != null || TextUtils.isEmpty(current.getUrl())) return null;
+        if (timeshift.isActive() || timeshift.isReplaying()) return null;
+        return current;
+    }
+
     public boolean canPreloadNext() {
         return PreloadSetting.shouldPreloadNextEpisode() && engine != null && engine.getType() == PlayerEngine.Type.EXO && !player.isCurrentMediaItemLive() && !player.getDiscMenuState().navigationPlaybackOngoing && (spec == null || !IsoDiscPreparation.isIso(MediaItemFactory.from(spec)));
     }
@@ -1085,6 +1100,7 @@ public class PlayerManager implements ParseCallback {
 
     @Override
     public void onParseSuccess(Map<String, String> headers, String url, String from) {
+        parseJob = null;
         if (!TextUtils.isEmpty(from)) Notify.show(ResUtil.getString(R.string.parse_from, from));
         if (headers != null) headers.remove(HttpHeaders.RANGE);
         if (spec != null) spec.setHeaders(headers);
@@ -1095,6 +1111,7 @@ public class PlayerManager implements ParseCallback {
 
     @Override
     public void onParseError() {
+        parseJob = null;
         pendingStartPositionMs = C.TIME_UNSET;
         callback.onError(ResUtil.getString(R.string.error_play_parse));
     }

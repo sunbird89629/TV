@@ -33,6 +33,7 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.C;
 import androidx.media3.common.DiscMenuState;
 import androidx.media3.common.MediaMetadata;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
 import androidx.media3.ui.PlayerSeekView;
@@ -65,6 +66,7 @@ import com.fongmi.android.tv.event.CastEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.CustomTarget;
 import com.fongmi.android.tv.model.VideoViewModel;
+import com.fongmi.android.tv.offline.OfflineDownloads;
 import com.fongmi.android.tv.playback.ExternalPlayback;
 import com.fongmi.android.tv.playback.PlaybackAction;
 import com.fongmi.android.tv.playback.PlaybackIntent;
@@ -72,6 +74,8 @@ import com.fongmi.android.tv.playback.PlaybackOrientation;
 import com.fongmi.android.tv.playback.PlaybackReset;
 import com.fongmi.android.tv.playback.PlaybackResult;
 import com.fongmi.android.tv.playback.vod.VodDetailResult;
+import com.fongmi.android.tv.playback.vod.VodDownloadPlan;
+import com.fongmi.android.tv.playback.vod.VodDownloadTarget;
 import com.fongmi.android.tv.playback.vod.VodPlayRequest;
 import com.fongmi.android.tv.playback.vod.VodPlaybackController;
 import com.fongmi.android.tv.playback.vod.VodPlaybackHost;
@@ -117,6 +121,7 @@ import com.fongmi.android.tv.utils.Timer;
 import com.fongmi.android.tv.utils.Traffic;
 import com.fongmi.android.tv.utils.Util;
 import com.github.catvod.utils.UriUtil;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
@@ -410,6 +415,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         mBinding.control.action.discMenu.setOnClickListener(this::onDiscMenu);
         mBinding.control.action.discMenu.setOnLongClickListener(this::onDiscMenuLong);
         mBinding.control.action.episodes.setOnClickListener(view -> onEpisodes());
+        mBinding.control.action.download.setOnClickListener(view -> onDownload());
         mBinding.control.action.speed.setOnLongClickListener(view -> onSpeedLong());
         mBinding.control.action.ending.setOnLongClickListener(view -> onEndingReset());
         mBinding.control.action.opening.setOnLongClickListener(view -> onOpeningReset());
@@ -679,12 +685,15 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         ExternalPlayback.apply(result, getIntent());
         startPositionMs = ExternalPlayback.takePosition(getIntent(), startPositionMs);
         if (startWebPlayback(mBinding.video, result)) return;
-        startPlayer(getHistoryKey(), result, useParse, getSite().getTimeout(), startPositionMs, metadata);
+        startPlayer(getHistoryKey(), result, useParse, getSite().getTimeout(), startPositionMs, metadata, mVod.getDownloadTarget());
     }
 
     @Override
     public boolean preloadPlayback(Result result, long startPositionMs, MediaMetadata metadata, VodPlayRequest request) {
-        return !isWebPlayback(result) && player().preload(PlaySpec.from(result, getHistoryKey(), metadata).setEnding(endingDurationMs()), startPositionMs, request);
+        if (isWebPlayback(result)) return false;
+        PlaySpec spec = PlaySpec.from(result, getHistoryKey(), metadata).setEnding(endingDurationMs());
+        spec.setTag(mVod.createDownloadTarget(request));
+        return player().preload(spec, startPositionMs, request);
     }
 
     @Override
@@ -1006,6 +1015,100 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
 
     private void onCast() {
         CastDialog.create(player()).history(mHistory).show(this);
+    }
+
+    private void onDownload() {
+        if (isWebPlaybackActive()) {
+            Notify.show(R.string.offline_download_unsupported_source);
+            return;
+        }
+        if (service() == null || !isNativePlaybackCurrent()) {
+            Notify.show(R.string.offline_download_unavailable);
+            return;
+        }
+        VodDownloadTarget target = mVod.getDownloadTarget();
+        PlaySpec spec;
+        VodDownloadPlan plan;
+        try {
+            spec = target == null ? null : player().getResolvedPlaySpec(target);
+            plan = VodDownloadPlan.create(target, spec, isLivePlayback());
+        } catch (RuntimeException e) {
+            Notify.show(R.string.offline_download_unsupported_source);
+            return;
+        }
+        if (plan.getRejection() != null) {
+            Notify.show(downloadRejection(plan.getRejection()));
+            return;
+        }
+        confirmDownload(plan);
+    }
+
+    private int downloadRejection(VodDownloadPlan.Rejection rejection) {
+        return switch (rejection) {
+            case NOT_RESOLVED -> R.string.offline_download_unresolved;
+            case LIVE -> R.string.offline_download_live;
+            case DRM -> R.string.offline_download_drm;
+            case UNSUPPORTED_SOURCE -> R.string.offline_download_unsupported_source;
+            case UNSUPPORTED_MULTIPLE -> R.string.offline_download_unsupported_multiple;
+            case UNSUPPORTED_FORMAT -> R.string.offline_download_unsupported_format;
+            default -> R.string.offline_download_unavailable;
+        };
+    }
+
+    private void confirmDownload(VodDownloadPlan plan) {
+        VodDownloadTarget target = plan.getTarget();
+        String line = target.getLineName().isEmpty() ? getString(R.string.offline_download_default_line) : target.getLineName();
+        String quality = target.getQualityName().isEmpty() ? getString(R.string.offline_download_default_quality) : target.getQualityName();
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.offline_download_title)
+                .setIcon(R.drawable.ic_control_download)
+                .setMessage(getString(R.string.offline_download_message, target.getDisplayTitle(), line, quality, downloadSource(plan.getMimeType())))
+                .setNegativeButton(R.string.dialog_negative, null)
+                .setPositiveButton(R.string.offline_download, (dialog, which) -> enqueueDownload(plan))
+                .show();
+    }
+
+    private String downloadSource(String mimeType) {
+        if (MimeTypes.APPLICATION_M3U8.equalsIgnoreCase(mimeType)) return getString(R.string.offline_download_source_hls);
+        if (MimeTypes.VIDEO_MP4.equalsIgnoreCase(mimeType)) return getString(R.string.offline_download_source_mp4);
+        return getString(R.string.offline_download_source_direct);
+    }
+
+    private void enqueueDownload(VodDownloadPlan plan) {
+        VodDownloadPlan current = revalidateDownload(plan.getTarget());
+        if (current == null || current.getRejection() != null) {
+            Notify.show(current == null ? R.string.offline_download_unresolved : downloadRejection(current.getRejection()));
+            return;
+        }
+        VodDownloadTarget target = current.getTarget();
+        try {
+            OfflineDownloads.get(this).enqueue(target.getId(), target.getDisplayTitle(), current.getUri(), current.getMimeType(), current.getHeaders(), error -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (error == null) {
+                    Notify.show(R.string.offline_download_queued);
+                } else {
+                    Notify.show(R.string.offline_download_failed);
+                }
+            });
+        } catch (RuntimeException e) {
+            Notify.show(R.string.offline_download_failed);
+        }
+    }
+
+    /**
+     * Rebuilds the plan from the player's current final spec. Returns null if the confirmed
+     * episode is no longer the one playing, so a selection/fallback/preload change between the
+     * confirmation and the tap cannot silently enqueue different content.
+     */
+    private VodDownloadPlan revalidateDownload(VodDownloadTarget confirmed) {
+        if (service() == null || !isNativePlaybackCurrent()) return null;
+        VodDownloadTarget target = mVod.getDownloadTarget();
+        if (target == null || !target.equals(confirmed)) return null;
+        try {
+            return VodDownloadPlan.create(target, player().getResolvedPlaySpec(target), isLivePlayback());
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     private void onInfo() {

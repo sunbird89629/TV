@@ -5,6 +5,7 @@ plugins {
     alias libs.plugins.android.application
 }
 
+def offlinePreview = providers.gradleProperty('offlinePreview').map { it.toBoolean() }.getOrElse(false)
 def localProps = new Properties()
 rootProject.file('local.properties').withInputStream {
     localProps.load(it)
@@ -65,6 +66,7 @@ android {
 
     buildTypes {
         debug {
+            if (offlinePreview) applicationIdSuffix '.offlinepreview'
             signingConfig = signingConfigs.release
         }
         release {

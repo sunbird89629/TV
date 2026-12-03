@@ -1,0 +1,22 @@
+<resources>
+    <string name="downloads_title">下載</string>
+    <string name="downloads_empty">暫無下載</string>
+    <string name="downloads_load_error">無法開啟下載清單</string>
+    <string name="downloads_waiting_network">等待網路</string>
+    <string name="downloads_queued">排隊中</string>
+    <string name="downloads_active">下載中</string>
+    <string name="downloads_paused">已暫停</string>
+    <string name="downloads_completed">已下載</string>
+    <string name="downloads_failed">下載失敗</string>
+    <string name="downloads_removing">正在刪除…</string>
+    <string name="downloads_retry_hint">如果連結已過期，請開啟原劇集並再次選擇下載。</string>
+    <string name="downloads_progress">%1$s · %2$s</string>
+    <string name="downloads_action_play">離線播放</string>
+    <string name="downloads_action_pause">暫停</string>
+    <string name="downloads_action_resume">繼續</string>
+    <string name="downloads_action_retry">重試</string>
+    <string name="downloads_action_remove">刪除</string>
+    <string name="downloads_confirm_remove">刪除「%1$s」的下載資料？</string>
+    <string name="downloads_play_error">無法播放這筆下載</string>
+    <string name="downloads_back">返回</string>
+</resources>

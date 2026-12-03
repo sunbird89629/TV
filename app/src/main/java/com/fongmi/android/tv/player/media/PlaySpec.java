@@ -37,6 +37,7 @@ public class PlaySpec {
     private Timeshift timeshift;
     private long endingMs;
     private Float initialSpeed;
+    private Object tag;
     private int isoEditionIndex = C.INDEX_UNSET;
 
     private PlaySpec(String key, String url, Map<String, String> headers, String format, Drm drm, List<Sub> subs, List<Danmaku> danmakus, MediaMetadata metadata) {
@@ -81,6 +82,20 @@ public class PlaySpec {
 
     public long getEnding() {
         return endingMs;
+    }
+
+    /**
+     * Caller-owned tag used to associate the in-flight spec with the request it was started for.
+     * The same instance is updated by parse resolution, so a tag survives URL replacement.
+     */
+    @Nullable
+    public Object getTag() {
+        return tag;
+    }
+
+    public PlaySpec setTag(@Nullable Object tag) {
+        this.tag = tag;
+        return this;
     }
 
     public PlaySpec setEnding(long endingMs) {

@@ -19,6 +19,13 @@
             android:text="@string/detail_episode" />
 
         <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/download"
+            style="@style/Control"
+            android:drawableStart="@drawable/ic_control_download"
+            android:drawablePadding="4dp"
+            android:text="@string/offline_download" />
+
+        <com.google.android.material.textview.MaterialTextView
             android:id="@+id/parse"
             style="@style/Control"
             android:text="@string/parse"

@@ -56,6 +56,25 @@
     <!-- Hint -->
     <string name="shortcut"> 已於主螢幕新增捷徑。</string>
 
+    <!-- Offline download (mobile) -->
+    <string name="offline_download">下載</string>
+    <string name="offline_download_title">下載劇集</string>
+    <string name="offline_download_message">%1$s\n\n線路：%2$s\n畫質：%3$s\n來源：%4$s</string>
+    <string name="offline_download_default_line">預設</string>
+    <string name="offline_download_default_quality">預設</string>
+    <string name="offline_download_source_mp4">MP4</string>
+    <string name="offline_download_source_hls">HLS（隨選）</string>
+    <string name="offline_download_source_direct">直鏈</string>
+    <string name="offline_download_queued">已開始下載。</string>
+    <string name="offline_download_failed">無法開始下載，該來源不受支援或受版權保護。</string>
+    <string name="offline_download_unavailable">播放目前劇集時才能下載。</string>
+    <string name="offline_download_unresolved">播放位址仍在解析，請稍後重試。</string>
+    <string name="offline_download_live">直播源無法下載。</string>
+    <string name="offline_download_drm">該來源受版權保護，無法下載。</string>
+    <string name="offline_download_unsupported_source">該來源無法下載到本機，僅支援直鏈 MP4 或隨選 HLS。</string>
+    <string name="offline_download_unsupported_multiple">該來源由多段媒體拼接，無法下載。</string>
+    <string name="offline_download_unsupported_format">該格式不支援下載，僅支援 MP4 和隨選 HLS。</string>
+
     <string-array name="select_background">
         <item>關</item>
         <item>開</item>

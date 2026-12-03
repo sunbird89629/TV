@@ -1,0 +1,22 @@
+<resources>
+    <string name="downloads_title">Downloads</string>
+    <string name="downloads_empty">No downloads</string>
+    <string name="downloads_load_error">Cannot open downloads</string>
+    <string name="downloads_waiting_network">Waiting for network</string>
+    <string name="downloads_queued">Queued</string>
+    <string name="downloads_active">Downloading</string>
+    <string name="downloads_paused">Paused</string>
+    <string name="downloads_completed">Downloaded</string>
+    <string name="downloads_failed">Download failed</string>
+    <string name="downloads_removing">Deleting…</string>
+    <string name="downloads_retry_hint">If the link expires, open the episode and select Download again.</string>
+    <string name="downloads_progress">%1$s · %2$s</string>
+    <string name="downloads_action_play">Play offline</string>
+    <string name="downloads_action_pause">Pause</string>
+    <string name="downloads_action_resume">Resume</string>
+    <string name="downloads_action_retry">Retry</string>
+    <string name="downloads_action_remove">Delete</string>
+    <string name="downloads_confirm_remove">Delete the downloaded data for “%1$s”?</string>
+    <string name="downloads_play_error">Cannot play this download</string>
+    <string name="downloads_back">Back</string>
+</resources>

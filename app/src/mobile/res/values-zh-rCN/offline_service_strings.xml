@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="offline_download_channel_name">离线下载</string>
+    <string name="offline_download_channel_description">无网络时也能观看已下载的视频</string>
+</resources>

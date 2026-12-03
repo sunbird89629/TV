@@ -501,9 +501,13 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     }
 
     protected void startPlayer(String key, Result result, boolean useParse, long timeout, long startPositionMs, MediaMetadata metadata) {
+        startPlayer(key, result, useParse, timeout, startPositionMs, metadata, null);
+    }
+
+    protected void startPlayer(String key, Result result, boolean useParse, long timeout, long startPositionMs, MediaMetadata metadata, @Nullable Object tag) {
         String error = getPlaybackError(result);
         if (error != null) onError(error);
-        else startPlayerInternal(key, result, useParse, timeout, startPositionMs, metadata);
+        else startPlayerInternal(key, result, useParse, timeout, startPositionMs, metadata, tag);
     }
 
     protected boolean startWebPlayback(ViewGroup parent, Result result) {
@@ -651,12 +655,12 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         return null;
     }
 
-    private void startPlayerInternal(String key, Result result, boolean useParse, long timeout, long startPositionMs, MediaMetadata metadata) {
+    private void startPlayerInternal(String key, Result result, boolean useParse, long timeout, long startPositionMs, MediaMetadata metadata, @Nullable Object tag) {
         discMenuHeldKeys.clear();
         updateNavigationKey(key);
         boolean parse = result.needParse() || useParse;
         PlaySpec spec = parse ? PlaySpec.fromParse(result, key, metadata) : PlaySpec.from(result, key, metadata);
-        spec.setEnding(endingDurationMs()).setInitialSpeed(initialPlaybackSpeed());
+        spec.setEnding(endingDurationMs()).setInitialSpeed(initialPlaybackSpeed()).setTag(tag);
         if (parse) player().parse(spec, result, useParse, startPositionMs);
         else player().start(spec, timeout, startPositionMs);
     }
