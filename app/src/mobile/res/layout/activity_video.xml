@@ -233,6 +233,16 @@
                             android:layout_height="0dp"
                             android:layout_weight="1" />
 
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/download_series"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="8dp"
+                            android:text="@string/offline_series_download_action"
+                            android:visibility="gone"
+                            tools:visibility="visible" />
+
                         <androidx.appcompat.widget.AppCompatImageView
                             android:id="@+id/more"
                             android:layout_width="wrap_content"

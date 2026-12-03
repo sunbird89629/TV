@@ -13,6 +13,7 @@ import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Keep;
 import com.fongmi.android.tv.bean.Parse;
 import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.SkipSegment;
 import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.playback.PlaybackResult;
@@ -80,6 +81,54 @@ public class VodPlaybackController {
         String name = history == null ? "" : history.getVodName();
         if (name.isEmpty()) name = host.getVodName();
         return VodDownloadTarget.create(host.getVodKey(), VodConfig.getUrl(), host.getVodId(), name, flag, episode, state.getQuality(), request.getQualityPosition());
+    }
+
+    /**
+     * Immutable snapshot of the series entry currently shown to the user: the selected line, its
+     * listed episodes, the selected quality and one stable target per downloadable episode.
+     *
+     * <p>No source request is made here. A source that is not resolved yet simply yields no
+     * {@code currentPlan}; the batch producer resolves each snapshotted episode later without
+     * falling back to another line or quality.</p>
+     */
+    @Nullable
+    public SeriesDownloadSnapshot createSeriesDownloadSnapshot() {
+        if (host.isHostFinishing() || host.isLivePlayback() || !state.hasEpisode()) return null;
+        Flag flag = state.getFlag();
+        List<Episode> listed = flag.getEpisodes();
+        if (listed.isEmpty()) return null;
+        History history = state.getHistory();
+        String title = history == null ? "" : history.getVodName();
+        if (title.isEmpty()) title = host.getVodName();
+        String subscriptionUrl = VodConfig.getUrl();
+        Site site = VodConfig.get().getSite(host.getVodKey());
+        Result quality = state.getQuality();
+        int qualityPosition = state.getQualityPosition();
+        List<SeriesDownloadEpisode> episodes = new ArrayList<>();
+        VodDownloadTarget first = null;
+        for (Episode episode : listed) {
+            VodDownloadTarget target = VodDownloadTarget.create(host.getVodKey(), subscriptionUrl, host.getVodId(), title, flag, episode, quality, qualityPosition);
+            if (target == null) continue;
+            if (first == null) first = target;
+            episodes.add(new SeriesDownloadEpisode(target, episode.getUrl()));
+        }
+        if (episodes.isEmpty()) return null;
+        String qualityLabel = first.getQualityName();
+        return new SeriesDownloadSnapshot(title, subscriptionUrl, host.getVodKey(), flag.getFlag(), flag.getShow(), qualityLabel, qualityPosition, state.isBuiltin(), state.isUseParse(), episodes, getDownloadTarget(), site.isEmpty() ? null : site);
+    }
+
+    public record SeriesDownloadSnapshot(String title, String subscriptionUrl, String siteKey, String lineKey, String lineLabel, String qualityLabel, int qualityPosition, boolean builtin, boolean useParse, List<SeriesDownloadEpisode> episodes, @Nullable VodDownloadTarget currentTarget, @Nullable Site site) {
+
+        public SeriesDownloadSnapshot {
+            episodes = List.copyOf(episodes);
+        }
+    }
+
+    public record SeriesDownloadEpisode(VodDownloadTarget target, String sourceId) {
+
+        public SeriesDownloadEpisode {
+            sourceId = sourceId == null ? "" : sourceId;
+        }
     }
 
     private void clearSkipState() {

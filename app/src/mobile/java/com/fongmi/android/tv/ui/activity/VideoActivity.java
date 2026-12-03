@@ -67,6 +67,7 @@ import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.impl.CustomTarget;
 import com.fongmi.android.tv.model.VideoViewModel;
 import com.fongmi.android.tv.offline.OfflineDownloads;
+import com.fongmi.android.tv.offline.OfflineSeriesDownloads;
 import com.fongmi.android.tv.playback.ExternalPlayback;
 import com.fongmi.android.tv.playback.PlaybackAction;
 import com.fongmi.android.tv.playback.PlaybackIntent;
@@ -125,6 +126,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -378,6 +380,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     protected void initEvent() {
         mBinding.name.setOnClickListener(view -> onName());
         mBinding.more.setOnClickListener(view -> onMore());
+        mBinding.downloadSeries.setOnClickListener(view -> onSeriesDownload());
         mBinding.actor.setOnClickListener(view -> onActor());
         mBinding.content.setOnClickListener(view -> onContent());
         mBinding.reverse.setOnClickListener(view -> onReverse());
@@ -963,6 +966,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         mBinding.reverse.setVisibility(items.size() < 2 ? View.GONE : View.VISIBLE);
         mBinding.episode.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
         mBinding.more.setVisibility(items.size() < 10 ? View.GONE : View.VISIBLE);
+        mBinding.downloadSeries.setVisibility(items.size() < 2 ? View.GONE : View.VISIBLE);
         mEpisodeAdapter.addAll(items);
     }
 
@@ -1295,7 +1299,78 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     }
 
     private void onEpisodes() {
-        EpisodeListDialog.create().episodes(mEpisodeAdapter.getItems()).show(this);
+        EpisodeListDialog.create()
+                .episodes(mEpisodeAdapter.getItems())
+                .onSeriesDownload(mEpisodeAdapter.getItems().size() < 2 ? null : this::onSeriesDownload)
+                .show(this);
+    }
+
+    private void onSeriesDownload() {
+        VodPlaybackController.SeriesDownloadSnapshot snapshot = mVod.createSeriesDownloadSnapshot();
+        if (snapshot == null) {
+            Notify.show(R.string.offline_series_download_unavailable);
+            return;
+        }
+        confirmSeriesDownload(snapshot);
+    }
+
+    private void confirmSeriesDownload(VodPlaybackController.SeriesDownloadSnapshot snapshot) {
+        String title = snapshot.title().isEmpty() ? getString(R.string.offline_series_download_title) : snapshot.title();
+        String line = seriesLineLabel(snapshot);
+        String quality = seriesQualityLabel(snapshot);
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.offline_series_download_title)
+                .setIcon(R.drawable.ic_control_download)
+                .setMessage(getString(R.string.offline_series_download_message, title, line, quality, snapshot.episodes().size()))
+                .setNegativeButton(R.string.dialog_negative, null)
+                .setPositiveButton(R.string.offline_series_download_action, (dialog, which) -> enqueueSeriesDownload(snapshot))
+                .show();
+    }
+
+    private void enqueueSeriesDownload(VodPlaybackController.SeriesDownloadSnapshot snapshot) {
+        List<VodPlaybackController.SeriesDownloadEpisode> source = snapshot.episodes();
+        List<OfflineSeriesDownloads.Episode> episodes = new ArrayList<>(source.size());
+        for (VodPlaybackController.SeriesDownloadEpisode item : source) {
+            VodDownloadPlan plan = null;
+            if (snapshot.currentTarget() != null && snapshot.currentTarget().getId().equals(item.target().getId())) plan = currentSeriesPlan(item.target());
+            episodes.add(new OfflineSeriesDownloads.Episode(item.target(), item.sourceId(), plan));
+        }
+        String id = source.get(0).target().getGroupId();
+        OfflineSeriesDownloads.Batch batch = new OfflineSeriesDownloads.Batch(id, snapshot.title(), snapshot.subscriptionUrl(), snapshot.siteKey(), snapshot.lineKey(), seriesLineLabel(snapshot), seriesQualityLabel(snapshot), snapshot.qualityPosition(), snapshot.builtin(), snapshot.useParse(), episodes, snapshot.site());
+        boolean accepted;
+        try {
+            accepted = OfflineSeriesDownloads.start(getApplicationContext(), batch);
+        } catch (RuntimeException e) {
+            Notify.show(R.string.offline_series_download_failed);
+            return;
+        }
+        Notify.show(accepted ? R.string.offline_series_download_started : R.string.offline_series_download_duplicate);
+    }
+
+    private String seriesLineLabel(VodPlaybackController.SeriesDownloadSnapshot snapshot) {
+        return snapshot.lineLabel().isEmpty() ? getString(R.string.offline_download_default_line) : snapshot.lineLabel();
+    }
+
+    private String seriesQualityLabel(VodPlaybackController.SeriesDownloadSnapshot snapshot) {
+        return snapshot.qualityLabel().isEmpty() ? getString(R.string.offline_download_default_quality) : snapshot.qualityLabel();
+    }
+
+    /**
+     * The current episode's already-resolved plan, but only while the player's exact resolved spec
+     * still belongs to that episode. Any other episode is resolved by the batch producer.
+     */
+    @Nullable
+    private VodDownloadPlan currentSeriesPlan(VodDownloadTarget target) {
+        if (service() == null || !isNativePlaybackCurrent()) return null;
+        VodDownloadTarget active = mVod.getDownloadTarget();
+        if (active == null || !active.getId().equals(target.getId())) return null;
+        try {
+            PlaySpec spec = player().getResolvedPlaySpec(active);
+            VodDownloadPlan plan = VodDownloadPlan.create(active, spec, isLivePlayback());
+            return plan.getRejection() == null ? plan : null;
+        } catch (RuntimeException e) {
+            return null;
+        }
     }
 
     private void onPlayer() {

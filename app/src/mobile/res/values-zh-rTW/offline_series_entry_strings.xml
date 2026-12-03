@@ -1,0 +1,10 @@
+<resources>
+    <string name="offline_series_download_action">下載整部劇</string>
+    <string name="offline_series_download_action_count">下載整部劇（%1$d 集）</string>
+    <string name="offline_series_download_title">下載整部劇</string>
+    <string name="offline_series_download_message">%1$s\n\n線路：%2$s\n畫質：%3$s\n集數：%4$d</string>
+    <string name="offline_series_download_started">已開始下載整部劇。</string>
+    <string name="offline_series_download_duplicate">該劇已在準備下載。</string>
+    <string name="offline_series_download_unavailable">劇集清單尚未準備好，暫時無法下載整部劇。</string>
+    <string name="offline_series_download_failed">無法開始下載整部劇。</string>
+</resources>

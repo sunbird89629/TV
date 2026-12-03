@@ -1,0 +1,10 @@
+<resources>
+    <string name="offline_series_download_action">Download entire series</string>
+    <string name="offline_series_download_action_count">Download entire series (%1$d episodes)</string>
+    <string name="offline_series_download_title">Download entire series</string>
+    <string name="offline_series_download_message">%1$s\n\nLine: %2$s\nQuality: %3$s\nEpisodes: %4$d</string>
+    <string name="offline_series_download_started">Series download started.</string>
+    <string name="offline_series_download_duplicate">This series is already being prepared for download.</string>
+    <string name="offline_series_download_unavailable">The episode list is not ready for a series download.</string>
+    <string name="offline_series_download_failed">The series download could not start.</string>
+</resources>

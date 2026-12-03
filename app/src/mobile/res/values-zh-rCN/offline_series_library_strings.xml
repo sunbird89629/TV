@@ -1,0 +1,11 @@
+<resources>
+    <string name="series_default_title">剧集</string>
+    <string name="series_expand">显示「%1$s」的剧集</string>
+    <string name="series_collapse">收起「%1$s」的剧集</string>
+    <string name="series_marker_expanded">▾</string>
+    <string name="series_marker_collapsed">▸</string>
+    <string name="series_episode_title">• %1$s</string>
+    <string name="series_count_progress">%1$d/%2$d</string>
+    <string name="series_ready_retry">可重新下载</string>
+    <string name="series_skipped">已跳过</string>
+</resources>

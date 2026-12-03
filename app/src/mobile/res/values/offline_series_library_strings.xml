@@ -1,0 +1,11 @@
+<resources>
+    <string name="series_default_title">Series</string>
+    <string name="series_expand">Show episodes for %1$s</string>
+    <string name="series_collapse">Hide episodes for %1$s</string>
+    <string name="series_marker_expanded">▾</string>
+    <string name="series_marker_collapsed">▸</string>
+    <string name="series_episode_title">• %1$s</string>
+    <string name="series_count_progress">%1$d/%2$d</string>
+    <string name="series_ready_retry">Ready to retry</string>
+    <string name="series_skipped">Skipped</string>
+</resources>

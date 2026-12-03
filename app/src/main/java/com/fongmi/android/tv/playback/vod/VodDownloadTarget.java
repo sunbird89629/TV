@@ -75,6 +75,18 @@ public final class VodDownloadTarget {
         return "vod-" + hex(sha256(canonical));
     }
 
+    /**
+     * Stable identity of the download group this episode belongs to.
+     *
+     * <p>It uses the same subscription, site, VOD, line and quality inputs as {@link #getId()},
+     * but deliberately omits the episode key so adding or removing episodes does not create a new
+     * group. Display labels are not hashed because they can change with localization.</p>
+     */
+    public String getGroupId() {
+        String canonical = String.join(SEPARATOR, VERSION, subscriptionKey, siteKey, vodId, lineKey, qualityKey);
+        return "vod-group-" + hex(sha256(canonical));
+    }
+
     /** Title stored with the download record. Includes the episode because the record has one title. */
     public String getDisplayTitle() {
         if (vodName.isEmpty()) return episodeName;

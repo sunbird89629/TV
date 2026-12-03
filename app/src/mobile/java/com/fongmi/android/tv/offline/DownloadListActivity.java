@@ -2,13 +2,15 @@ package com.fongmi.android.tv.offline;
 
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.format.Formatter;
+import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.ArrayAdapter;
+import android.widget.BaseAdapter;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -26,7 +28,12 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import java.io.IOException;
 import java.text.NumberFormat;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -35,10 +42,15 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService reader = Executors.newSingleThreadExecutor();
     private final Runnable progress = this::updateProgress;
+    private final Set<String> collapsed = new HashSet<>();
+    private final OfflineSeriesStore.Listener seriesListener = this::onSeriesChanged;
     private OfflineDownloads downloads;
+    private OfflineSeriesStore series;
     private ListView list;
     private TextView empty;
-    private DownloadAdapter adapter;
+    private RowAdapter adapter;
+    private List<Download> records = Collections.emptyList();
+    private Map<String, Download> recordsById = Collections.emptyMap();
     private boolean visible;
     private boolean reading;
     private boolean refreshPending;
@@ -58,29 +70,36 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
         toolbar.setNavigationOnClickListener(view -> finish());
         list = findViewById(R.id.download_list);
         empty = findViewById(R.id.download_empty);
+        adapter = new RowAdapter();
+        list.setAdapter(adapter);
+        list.setEmptyView(empty);
+        list.setOnItemClickListener((parent, row, position, id) -> onRowClicked(adapter.getItem(position)));
+        try {
+            series = new OfflineSeriesStore(this);
+        } catch (RuntimeException ignored) {
+            // The downloads list still works for single records without the grouping index.
+            series = null;
+        }
         try {
             downloads = OfflineDownloads.get(this);
         } catch (RuntimeException error) {
             empty.setText(R.string.downloads_load_error);
-            empty.setVisibility(View.VISIBLE);
-            return;
         }
-        adapter = new DownloadAdapter();
-        list.setAdapter(adapter);
-        list.setOnItemClickListener((parent, row, position, id) -> {
-            Download download = adapter.getItem(position);
-            if (download != null) showActions(download);
-        });
     }
 
     @Override
     protected void onStart() {
         super.onStart();
-        if (downloads == null) return;
         visible = true;
-        downloads.manager().addListener(this);
-        reload();
-        updateProgress();
+        refreshPending = false;
+        if (series != null) series.addListener(seriesListener);
+        if (downloads != null) {
+            downloads.manager().addListener(this);
+            reload();
+            updateProgress();
+        } else {
+            renderRows();
+        }
     }
 
     @Override
@@ -88,6 +107,7 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
         visible = false;
         main.removeCallbacks(progress);
         if (downloads != null) downloads.manager().removeListener(this);
+        if (series != null) series.removeListener(seriesListener);
         super.onStop();
     }
 
@@ -114,51 +134,115 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
 
     @Override
     public void onWaitingForRequirementsChanged(DownloadManager manager, boolean waiting) {
-        adapter.notifyDataSetChanged();
+        if (adapter != null) adapter.notifyDataSetChanged();
+    }
+
+    private void onSeriesChanged() {
+        reload();
     }
 
     private void reload() {
         if (!visible) return;
+        if (downloads == null) {
+            renderRows();
+            return;
+        }
         if (reading) {
             refreshPending = true;
             return;
         }
         reading = true;
         reader.execute(() -> {
-            List<Download> records = new ArrayList<>();
+            List<Download> loaded = new ArrayList<>();
             try (DownloadCursor cursor = downloads.manager().getDownloadIndex().getDownloads()) {
-                while (cursor.moveToNext()) records.add(cursor.getDownload());
-                main.post(() -> showRecords(records));
+                while (cursor.moveToNext()) loaded.add(cursor.getDownload());
+                main.post(() -> showRecords(loaded));
             } catch (IOException | RuntimeException error) {
                 main.post(() -> showRecords(null));
             }
         });
     }
 
-    private void showRecords(List<Download> records) {
+    private void showRecords(List<Download> loaded) {
         reading = false;
         if (!visible) return;
-        if (records == null) {
+        if (loaded == null) {
+            records = Collections.emptyList();
+            recordsById = Collections.emptyMap();
+            empty.setText(R.string.downloads_load_error);
             Toast.makeText(this, R.string.downloads_load_error, Toast.LENGTH_SHORT).show();
         } else {
-            records.sort((first, second) -> Long.compare(second.startTimeMs, first.startTimeMs));
-            adapter.setNotifyOnChange(false);
-            adapter.clear();
-            adapter.addAll(records);
-            adapter.notifyDataSetChanged();
-            list.setEmptyView(empty);
+            loaded.sort((first, second) -> Long.compare(second.startTimeMs, first.startTimeMs));
+            records = Collections.unmodifiableList(loaded);
+            Map<String, Download> byId = new HashMap<>();
+            for (Download record : records) byId.put(record.request.id, record);
+            recordsById = Collections.unmodifiableMap(byId);
+            empty.setText(R.string.downloads_empty);
         }
+        renderRows();
         if (refreshPending) {
             refreshPending = false;
             reload();
         }
     }
 
+    /**
+     * Builds the visible mix of grouped series, their nested episodes, and every download record
+     * that is not referenced by a group. Records are never consumed: a grouped episode resolves
+     * its state from the same media3 record that the single row used.
+     */
+    private void renderRows() {
+        if (adapter == null) return;
+        List<OfflineSeriesStore.Series> groups;
+        try {
+            groups = series == null ? Collections.emptyList() : series.list();
+        } catch (RuntimeException ignored) {
+            groups = Collections.emptyList();
+        }
+        List<Row> rows = new ArrayList<>();
+        Set<String> grouped = new HashSet<>();
+        for (OfflineSeriesStore.Series group : groups) {
+            if (group.episodes().isEmpty()) continue;
+            for (OfflineSeriesStore.Episode episode : group.episodes()) grouped.add(episode.id());
+            rows.add(new GroupRow(group));
+            if (!collapsed.contains(group.id())) {
+                for (OfflineSeriesStore.Episode episode : group.episodes()) {
+                    rows.add(new EpisodeRow(group, episode));
+                }
+            }
+        }
+        for (Download record : records) {
+            if (!grouped.contains(record.request.id)) rows.add(new RecordRow(record));
+        }
+        adapter.submit(rows);
+    }
+
+    private void onRowClicked(Row row) {
+        if (row == null) return;
+        if (row instanceof GroupRow group) {
+            if (!collapsed.remove(group.series().id())) collapsed.add(group.series().id());
+            renderRows();
+        } else if (row instanceof EpisodeRow episode) {
+            Download record = recordFor(episode.episode().id());
+            if (record == null) {
+                // No media3 record means it is not queued. The request has to be submitted again
+                // from the episode entry; the retry hint is the same as for a failed download.
+                Toast.makeText(this, R.string.downloads_retry_hint, Toast.LENGTH_LONG).show();
+            } else {
+                showActions(record);
+            }
+        } else if (row instanceof RecordRow record) {
+            showActions(record.download());
+        }
+    }
+
     private void updateProgress() {
         if (!visible) return;
-        boolean active = downloads.manager().getCurrentDownloads().stream()
-                .anyMatch(download -> download.state == Download.STATE_DOWNLOADING);
-        if (active) adapter.notifyDataSetChanged();
+        if (downloads != null) {
+            boolean active = downloads.manager().getCurrentDownloads().stream()
+                    .anyMatch(download -> download.state == Download.STATE_DOWNLOADING);
+            if (active && adapter != null) adapter.notifyDataSetChanged();
+        }
         main.postDelayed(progress, 1000);
     }
 
@@ -201,11 +285,111 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
                 .show();
     }
 
+    private Download recordFor(String id) {
+        if (id == null) return null;
+        Download snapshot = recordsById.get(id);
+        return snapshot == null ? null : currentRecord(snapshot);
+    }
+
     private Download currentRecord(Download record) {
+        if (downloads == null || record == null) return record;
         for (Download current : downloads.manager().getCurrentDownloads()) {
             if (current.request.id.equals(record.request.id)) return current;
         }
         return record;
+    }
+
+    private CharSequence describeGroup(OfflineSeriesStore.Series group) {
+        int total = group.episodes().size();
+        int completed = 0;
+        int active = 0;
+        int removing = 0;
+        int paused = 0;
+        int failed = 0;
+        int queued = 0;
+        int skipped = 0;
+        int missing = 0;
+        for (OfflineSeriesStore.Episode episode : group.episodes()) {
+            Download record = recordFor(episode.id());
+            if (record == null) {
+                if (episode.state() == OfflineSeriesStore.State.FAILED) failed++;
+                else if (episode.state() == OfflineSeriesStore.State.SKIPPED) skipped++;
+                else missing++;
+                continue;
+            }
+            switch (record.state) {
+                case Download.STATE_COMPLETED -> completed++;
+                case Download.STATE_DOWNLOADING -> active++;
+                case Download.STATE_REMOVING, Download.STATE_RESTARTING -> removing++;
+                case Download.STATE_STOPPED -> paused++;
+                case Download.STATE_FAILED -> failed++;
+                default -> queued++;
+            }
+        }
+        int label;
+        if (total > 0 && completed == total) label = R.string.downloads_completed;
+        else if (active > 0) label = R.string.downloads_active;
+        else if (removing > 0) label = R.string.downloads_removing;
+        else if (paused > 0) label = R.string.downloads_paused;
+        else if (failed > 0) label = R.string.downloads_failed;
+        else if (skipped > 0) label = R.string.series_skipped;
+        else if (missing > 0) label = R.string.series_ready_retry;
+        else if (queued > 0) label = downloads.manager().isWaitingForRequirements()
+                ? R.string.downloads_waiting_network : R.string.downloads_queued;
+        else label = R.string.series_ready_retry;
+        String count = getString(R.string.series_count_progress, completed, total);
+        String summary = getString(R.string.downloads_progress, count, getString(label));
+        String labels = labels(group);
+        return labels.isEmpty() ? summary : getString(R.string.downloads_progress, labels, summary);
+    }
+
+    private String labels(OfflineSeriesStore.Series group) {
+        String line = group.line();
+        String quality = group.quality();
+        if (line == null || line.isEmpty()) return quality == null ? "" : quality;
+        if (quality == null || quality.isEmpty()) return line;
+        return getString(R.string.downloads_progress, line, quality);
+    }
+
+    private CharSequence groupTitle(OfflineSeriesStore.Series group) {
+        int marker = collapsed.contains(group.id()) ? R.string.series_marker_collapsed : R.string.series_marker_expanded;
+        return displayTitle(group) + " " + getString(marker);
+    }
+
+    private String displayTitle(OfflineSeriesStore.Series group) {
+        String title = group.title();
+        return title == null || title.trim().isEmpty() ? getString(R.string.series_default_title) : title;
+    }
+
+    private CharSequence describeEpisode(OfflineSeriesStore.Episode episode) {
+        Download record = recordFor(episode.id());
+        if (record != null) return describe(record);
+        // No media3 record: never claim the producer's queued/pending bookkeeping as "queued".
+        // The state may be from before a process restart or from a removed record.
+        return switch (episode.state()) {
+            case FAILED -> getString(R.string.downloads_failed);
+            case SKIPPED -> getString(R.string.series_skipped);
+            case PENDING, QUEUED -> getString(R.string.series_ready_retry);
+        };
+    }
+
+    private CharSequence episodeTitle(OfflineSeriesStore.Series group, OfflineSeriesStore.Episode episode) {
+        String title = episode.title();
+        if (title == null || title.trim().isEmpty()) title = episode.id();
+        else title = stripSeriesPrefix(group, title);
+        return getString(R.string.series_episode_title, title);
+    }
+
+    /**
+     * The single-episode record title is "series · episode". Inside a group the header already
+     * shows the series, so the repeated prefix is dropped only when it matches exactly.
+     */
+    private String stripSeriesPrefix(OfflineSeriesStore.Series group, String title) {
+        String seriesTitle = group.title();
+        if (seriesTitle == null || seriesTitle.isEmpty()) return title;
+        String prefix = seriesTitle + " · ";
+        if (!title.startsWith(prefix) || title.length() == prefix.length()) return title;
+        return title.substring(prefix.length());
     }
 
     private String describe(Download record) {
@@ -227,20 +411,105 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
         return bytes > 0 ? getString(R.string.downloads_progress, state, Formatter.formatShortFileSize(this, bytes)) : state;
     }
 
-    private final class DownloadAdapter extends ArrayAdapter<Download> {
+    private abstract static class Row {
+    }
 
-        private DownloadAdapter() {
-            super(DownloadListActivity.this, android.R.layout.simple_list_item_2, android.R.id.text1);
+    private static final class GroupRow extends Row {
+        private final OfflineSeriesStore.Series series;
+
+        private GroupRow(OfflineSeriesStore.Series series) {
+            this.series = series;
+        }
+
+        private OfflineSeriesStore.Series series() {
+            return series;
+        }
+    }
+
+    private static final class EpisodeRow extends Row {
+        private final OfflineSeriesStore.Series series;
+        private final OfflineSeriesStore.Episode episode;
+
+        private EpisodeRow(OfflineSeriesStore.Series series, OfflineSeriesStore.Episode episode) {
+            this.series = series;
+            this.episode = episode;
+        }
+
+        private OfflineSeriesStore.Series series() {
+            return series;
+        }
+
+        private OfflineSeriesStore.Episode episode() {
+            return episode;
+        }
+    }
+
+    private static final class RecordRow extends Row {
+        private final Download download;
+
+        private RecordRow(Download download) {
+            this.download = download;
+        }
+
+        private Download download() {
+            return download;
+        }
+    }
+
+    private final class RowAdapter extends BaseAdapter {
+
+        private final LayoutInflater inflater = LayoutInflater.from(DownloadListActivity.this);
+        private List<Row> rows = Collections.emptyList();
+
+        private void submit(List<Row> rows) {
+            this.rows = rows == null ? Collections.emptyList() : List.copyOf(rows);
+            notifyDataSetChanged();
+        }
+
+        @Override
+        public int getCount() {
+            return rows.size();
+        }
+
+        @Override
+        public Row getItem(int position) {
+            return position >= 0 && position < rows.size() ? rows.get(position) : null;
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
         }
 
         @Override
         public View getView(int position, View recycled, ViewGroup parent) {
-            View row = super.getView(position, recycled, parent);
-            Download record = currentRecord(getItem(position));
+            View row = recycled == null
+                    ? inflater.inflate(android.R.layout.simple_list_item_2, parent, false)
+                    : recycled;
+            Row item = getItem(position);
             TextView title = row.findViewById(android.R.id.text1);
             TextView status = row.findViewById(android.R.id.text2);
-            title.setText(downloads.title(record.request));
-            status.setText(describe(record));
+            if (item instanceof GroupRow group) {
+                title.setTypeface(Typeface.DEFAULT_BOLD);
+                title.setText(groupTitle(group.series()));
+                status.setText(describeGroup(group.series()));
+                boolean isCollapsed = collapsed.contains(group.series().id());
+                row.setContentDescription(getString(isCollapsed ? R.string.series_expand : R.string.series_collapse, displayTitle(group.series())));
+            } else {
+                title.setTypeface(Typeface.DEFAULT);
+                row.setContentDescription(null);
+                if (item instanceof EpisodeRow episode) {
+                    title.setText(episodeTitle(episode.series(), episode.episode()));
+                    status.setText(describeEpisode(episode.episode()));
+                } else if (item instanceof RecordRow record) {
+                    Download current = currentRecord(record.download());
+                    title.setText(downloads.title(current.request));
+                    status.setText(describe(current));
+                } else {
+                    title.setText("");
+                    status.setText("");
+                }
+            }
             return row;
         }
     }

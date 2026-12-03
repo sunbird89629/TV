@@ -4,6 +4,7 @@ import android.net.Uri;
 import android.text.TextUtils;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
 import androidx.collection.ArrayMap;
 
@@ -206,30 +207,42 @@ public class SiteApi {
         return loadPlayerContent(key, flag, id, builtin);
     }
 
+    /** Loads a download candidate without changing the recent site or using an extractor. */
+    @NonNull
+    public static Result downloadContent(@NonNull String key, @NonNull String flag, @NonNull String id, boolean builtin, @Nullable Site site) throws Exception {
+        return loadPlayerContent(key, flag, id, builtin, site == null ? new Site() : site, false);
+    }
+
     @NonNull
     private static Result loadPlayerContent(@NonNull String key, @NonNull String flag, @NonNull String id, boolean builtin) throws Exception {
+        return loadPlayerContent(key, flag, id, builtin, null, true);
+    }
+
+    @NonNull
+    private static Result loadPlayerContent(@NonNull String key, @NonNull String flag, @NonNull String id, boolean builtin, @Nullable Site site, boolean playback) throws Exception {
         id = SourceUrl.original(id);
-        if (PUSH.equals(key) && SpiderTestSession.isPreview(id)) {
+        if (playback && PUSH.equals(key) && SpiderTestSession.isPreview(id)) {
             Result result = Result.fromJson(SpiderTestSession.previewResult(id));
             result.setKey(key);
             if (result.getFlag().isEmpty()) result.setFlag(flag);
             return result;
         }
         if (LOCAL.equals(key) || PUSH.equals(key) && builtin) return directPlayer(key, flag, id);
-        Site site = VodConfig.get().getSite(key);
+        if (site == null) site = VodConfig.get().getSite(key);
         if (site.getType() == 3 || site.getType() == 4) {
             String playerContent;
             if (site.getType() == 3) {
-                playerContent = site.recent().spider().playerContent(flag, id, VodConfig.get().getFlags());
+                Site selected = playback ? site.recent() : site;
+                playerContent = selected.spider().playerContent(flag, id, VodConfig.get().getFlags());
             } else {
                 ArrayMap<String, String> params = new ArrayMap<>();
                 params.put("play", id);
                 params.put("flag", flag);
                 playerContent = call(site, params);
             }
-            SpiderDebug.log("player", playerContent);
+            if (playback) SpiderDebug.log("player", playerContent);
             Result result = Result.fromJson(playerContent);
-            result.getVod().setFlags();
+            if (playback) result.getVod().setFlags();
             if (result.getFlag().isEmpty()) result.setFlag(flag);
             result.setHeader(site.getHeader());
             result.setKey(key);
