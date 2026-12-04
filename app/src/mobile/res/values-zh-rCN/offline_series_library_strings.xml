@@ -8,4 +8,24 @@
     <string name="series_count_progress">%1$d/%2$d</string>
     <string name="series_ready_retry">可重新下载</string>
     <string name="series_skipped">已跳过</string>
+    <string name="series_skip_with_reason">%1$s · %2$s</string>
+    <string name="series_skip_source_changed">无法确认原订阅来源</string>
+    <string name="series_skip_no_source">缺少剧集源地址</string>
+    <string name="series_skip_unsupported_source">源地址无法下载</string>
+    <string name="series_skip_requires_parse">需要播放解析</string>
+    <string name="series_skip_requires_parse_source_flag">播放结果要求解析</string>
+    <string name="series_skip_requires_parse_config">当前配置要求解析</string>
+    <string name="series_skip_requires_parse_play_url">播放结果含地址前缀</string>
+    <string name="series_skip_playback_auth">需要播放鉴权</string>
+    <string name="series_skip_expanded_episode">来源返回了多个剧集条目</string>
+    <string name="series_skip_line_changed">来源返回的线路不匹配</string>
+    <string name="series_skip_quality_mismatch">所选画质不可用</string>
+    <string name="series_skip_plan_unavailable">剧集不可用</string>
+    <string name="series_skip_plan_not_resolved">源未解析</string>
+    <string name="series_skip_plan_live">直播播放</string>
+    <string name="series_skip_plan_drm">受 DRM 保护</string>
+    <string name="series_skip_plan_unsupported_source">不支持的源</string>
+    <string name="series_skip_plan_unsupported_multiple">多段剧集</string>
+    <string name="series_skip_plan_unsupported_format">不支持的格式</string>
+    <string name="series_skip_target_changed">剧集标识已变更</string>
 </resources>

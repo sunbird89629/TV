@@ -15,6 +15,7 @@ import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
 import androidx.media3.common.C;
@@ -368,9 +369,39 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
         // The state may be from before a process restart or from a removed record.
         return switch (episode.state()) {
             case FAILED -> getString(R.string.downloads_failed);
-            case SKIPPED -> getString(R.string.series_skipped);
+            case SKIPPED -> describeSkip(episode.reason());
             case PENDING, QUEUED -> getString(R.string.series_ready_retry);
         };
+    }
+
+    /**
+     * Localizes one closed skip reason. Rows written before reasons existed, and codes this build
+     * does not know, keep the generic skip label instead of showing a raw value.
+     */
+    private CharSequence describeSkip(@Nullable OfflineSeriesStore.Reason reason) {
+        if (reason == null) return getString(R.string.series_skipped);
+        int label = switch (reason) {
+            case SOURCE_CHANGED -> R.string.series_skip_source_changed;
+            case NO_SOURCE -> R.string.series_skip_no_source;
+            case UNSUPPORTED_SOURCE -> R.string.series_skip_unsupported_source;
+            case REQUIRES_PARSE -> R.string.series_skip_requires_parse;
+            case REQUIRES_PARSE_SOURCE_FLAG -> R.string.series_skip_requires_parse_source_flag;
+            case REQUIRES_PARSE_CONFIG -> R.string.series_skip_requires_parse_config;
+            case REQUIRES_PARSE_PLAY_URL -> R.string.series_skip_requires_parse_play_url;
+            case PLAYBACK_AUTH -> R.string.series_skip_playback_auth;
+            case EXPANDED_EPISODE -> R.string.series_skip_expanded_episode;
+            case LINE_CHANGED -> R.string.series_skip_line_changed;
+            case QUALITY_MISMATCH -> R.string.series_skip_quality_mismatch;
+            case PLAN_UNAVAILABLE -> R.string.series_skip_plan_unavailable;
+            case PLAN_NOT_RESOLVED -> R.string.series_skip_plan_not_resolved;
+            case PLAN_LIVE -> R.string.series_skip_plan_live;
+            case PLAN_DRM -> R.string.series_skip_plan_drm;
+            case PLAN_UNSUPPORTED_SOURCE -> R.string.series_skip_plan_unsupported_source;
+            case PLAN_UNSUPPORTED_MULTIPLE -> R.string.series_skip_plan_unsupported_multiple;
+            case PLAN_UNSUPPORTED_FORMAT -> R.string.series_skip_plan_unsupported_format;
+            case TARGET_CHANGED -> R.string.series_skip_target_changed;
+        };
+        return getString(R.string.series_skip_with_reason, getString(R.string.series_skipped), getString(label));
     }
 
     private CharSequence episodeTitle(OfflineSeriesStore.Series group, OfflineSeriesStore.Episode episode) {

@@ -38,6 +38,12 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * still observing each other's updates across process restarts. Payloads are small; the JSON is
  * decoded on read rather than cached so instances cannot drift.</p>
  *
+ * <p>A skipped episode also records one {@link Reason} code explaining why the producer skipped
+ * it. Only the closed code is stored, never a message, URL, header or exception text; the
+ * downloads list maps it to a localized label. The reason is optional: rows written by an older
+ * build (and rows a future build may write with an unknown code) have no usable reason and keep
+ * the generic skip label.</p>
+ *
  * <p>Merge rules for {@link #save(Series)}:</p>
  * <ul>
  *     <li>The series is matched by id; a saved series moves to the front of {@link #list()}.</li>
@@ -56,12 +62,68 @@ public final class OfflineSeriesStore {
         PENDING, QUEUED, FAILED, SKIPPED
     }
 
-    public record Episode(String id, String title, State state) {
+    /**
+     * Closed set of diagnostic codes explaining a {@link State#SKIPPED} episode. The constants are
+     * persisted by name, so they must stay stable; an unknown persisted name decodes to no reason
+     * instead of failing the library. The names deliberately carry no user text: localization
+     * lives in the mobile string resources.
+     */
+    public enum Reason {
+        /** The batch could not confirm the original subscription and site definition. */
+        SOURCE_CHANGED,
+        /** The episode has no source ID or the source returned no media address. */
+        NO_SOURCE,
+        /** The source cannot be fetched outside the player (local site, resolved id, non-media URL). */
+        UNSUPPORTED_SOURCE,
+        /**
+         * The source response needs the playback parser, so it is not a direct download. This is
+         * the generic code written by older builds; new rows use one of the three specific codes
+         * below, which keep the same meaning and are localized separately.
+         */
+        REQUIRES_PARSE,
+        /** The playback result marks the episode for parsing ({@code Result.needParse()}). */
+        REQUIRES_PARSE_SOURCE_FLAG,
+        /** The active configuration selects parsing ({@code Result.isUseParse()}). */
+        REQUIRES_PARSE_CONFIG,
+        /** The playback result has an address prefix ({@code Result.getPlayUrl()}). */
+        REQUIRES_PARSE_PLAY_URL,
+        /** The source supplied a playback authentication context. */
+        PLAYBACK_AUTH,
+        /** The source returned an expanded episode list instead of one direct episode. */
+        EXPANDED_EPISODE,
+        /** The source answered for a different line than the approved one. */
+        LINE_CHANGED,
+        /** The approved quality position no longer exists or now carries a different label. */
+        QUALITY_MISMATCH,
+        /** {@link com.fongmi.android.tv.playback.vod.VodDownloadPlan.Rejection#UNAVAILABLE}. */
+        PLAN_UNAVAILABLE,
+        /** {@link com.fongmi.android.tv.playback.vod.VodDownloadPlan.Rejection#NOT_RESOLVED}. */
+        PLAN_NOT_RESOLVED,
+        /** {@link com.fongmi.android.tv.playback.vod.VodDownloadPlan.Rejection#LIVE}. */
+        PLAN_LIVE,
+        /** {@link com.fongmi.android.tv.playback.vod.VodDownloadPlan.Rejection#DRM}. */
+        PLAN_DRM,
+        /** {@link com.fongmi.android.tv.playback.vod.VodDownloadPlan.Rejection#UNSUPPORTED_SOURCE}. */
+        PLAN_UNSUPPORTED_SOURCE,
+        /** {@link com.fongmi.android.tv.playback.vod.VodDownloadPlan.Rejection#UNSUPPORTED_MULTIPLE}. */
+        PLAN_UNSUPPORTED_MULTIPLE,
+        /** {@link com.fongmi.android.tv.playback.vod.VodDownloadPlan.Rejection#UNSUPPORTED_FORMAT}. */
+        PLAN_UNSUPPORTED_FORMAT,
+        /** The resolved plan no longer belongs to the approved episode identity. */
+        TARGET_CHANGED
+    }
+
+    public record Episode(String id, String title, State state, @Nullable Reason reason) {
 
         public Episode {
             id = normalize(id);
             title = normalize(title);
             state = state == null ? State.PENDING : state;
+            reason = state == State.SKIPPED ? reason : null;
+        }
+
+        public Episode(String id, String title, State state) {
+            this(id, title, state, null);
         }
     }
 
@@ -123,6 +185,15 @@ public final class OfflineSeriesStore {
 
     /** Records the producer's bookkeeping for one known episode. Unknown ids are ignored. */
     public void update(String seriesId, String episodeId, State state) {
+        update(seriesId, episodeId, state, null);
+    }
+
+    /**
+     * Records the producer's bookkeeping and, for {@link State#SKIPPED} only, the closed reason
+     * code. Any other state stores no reason, so a retried or failed episode can never keep a
+     * stale skip explanation. Unknown ids are ignored.
+     */
+    public void update(String seriesId, String episodeId, State state, @Nullable Reason reason) {
         if (seriesId == null || episodeId == null || state == null) return;
         String id = normalize(seriesId);
         String episode = normalize(episodeId);
@@ -131,7 +202,7 @@ public final class OfflineSeriesStore {
         synchronized (LOCK) {
             String before = read();
             Library library = decode(before);
-            changed = update(library, id, episode, state);
+            changed = update(library, id, episode, state, reason);
             if (changed) changed = persist(before, encode(library));
         }
         if (changed) notifyListeners();
@@ -145,7 +216,7 @@ public final class OfflineSeriesStore {
             for (StoredSeries stored : library.series) {
                 List<Episode> episodes = new ArrayList<>(stored.episodes.size());
                 for (StoredEpisode episode : stored.episodes) {
-                    episodes.add(new Episode(episode.id, episode.title, episode.state));
+                    episodes.add(new Episode(episode.id, episode.title, episode.state, episode.reason));
                 }
                 result.add(new Series(stored.id, stored.title, stored.line, stored.quality, episodes));
             }
@@ -201,12 +272,15 @@ public final class OfflineSeriesStore {
             StoredEpisode old = previous.get(episode.id());
             String title = refresh(old == null ? "" : old.title, episode.title());
             State state = episode.state();
+            Reason reason = episode.reason();
             if (state == State.PENDING && old != null && isTerminal(old.state)) {
                 // A retry resubmission is not proof that the earlier failure was resolved. Keep
-                // the terminal bookkeeping until the producer reports the specific new state.
+                // the terminal bookkeeping (and its skip reason) until the producer reports the
+                // specific new state.
                 state = old.state;
+                reason = old.reason;
             }
-            merged.add(new StoredEpisode(episode.id(), title, state));
+            merged.add(new StoredEpisode(episode.id(), title, state, reason));
         }
         for (StoredEpisode old : target.episodes) {
             if (!seen.contains(old.id)) merged.add(old);
@@ -214,13 +288,15 @@ public final class OfflineSeriesStore {
         target.episodes = merged;
     }
 
-    private static boolean update(Library library, String seriesId, String episodeId, State state) {
+    private static boolean update(Library library, String seriesId, String episodeId, State state, @Nullable Reason reason) {
         StoredSeries target = library.find(seriesId);
         if (target == null) return false;
+        Reason next = state == State.SKIPPED ? reason : null;
         for (StoredEpisode episode : target.episodes) {
             if (!episode.id.equals(episodeId)) continue;
-            if (episode.state == state) return false;
+            if (episode.state == state && episode.reason == next) return false;
             episode.state = state;
+            episode.reason = next;
             return true;
         }
         return false;
@@ -293,7 +369,7 @@ public final class OfflineSeriesStore {
                 JsonObject episode = element.getAsJsonObject();
                 String episodeId = normalize(string(episode, "id"));
                 if (episodeId.isEmpty() || !ids.add(episodeId)) continue;
-                series.episodes.add(new StoredEpisode(episodeId, normalize(string(episode, "title")), state(string(episode, "state"))));
+                series.episodes.add(new StoredEpisode(episodeId, normalize(string(episode, "title")), state(string(episode, "state")), reason(string(episode, "reason"))));
             }
         }
         return series;
@@ -317,6 +393,9 @@ public final class OfflineSeriesStore {
                 item.addProperty("id", episode.id);
                 item.addProperty("title", episode.title);
                 item.addProperty("state", episode.state.name());
+                // Additive and optional: older payloads have no reason, and a reader that does
+                // not know the code must fall back to the generic skip label rather than fail.
+                if (episode.reason != null) item.addProperty("reason", episode.reason.name());
                 episodes.add(item);
             }
             object.add("episodes", episodes);
@@ -332,6 +411,17 @@ public final class OfflineSeriesStore {
             return State.valueOf(value);
         } catch (IllegalArgumentException ignored) {
             return State.PENDING;
+        }
+    }
+
+    @Nullable
+    private static Reason reason(@Nullable String value) {
+        if (value == null || value.isEmpty()) return null;
+        try {
+            return Reason.valueOf(value);
+        } catch (IllegalArgumentException ignored) {
+            // An older or newer build may have written a code this build does not know.
+            return null;
         }
     }
 
@@ -397,11 +487,14 @@ public final class OfflineSeriesStore {
         final String id;
         final String title;
         State state;
+        @Nullable
+        Reason reason;
 
-        StoredEpisode(String id, String title, State state) {
+        StoredEpisode(String id, String title, State state, @Nullable Reason reason) {
             this.id = id;
             this.title = title;
             this.state = state;
+            this.reason = state == State.SKIPPED ? reason : null;
         }
     }
 }

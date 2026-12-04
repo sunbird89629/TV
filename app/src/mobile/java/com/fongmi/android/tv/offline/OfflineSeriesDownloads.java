@@ -165,18 +165,18 @@ public final class OfflineSeriesDownloads {
                     }
                 }
                 if (!subscriptionValid) {
-                    update(store, batch.id(), id, OfflineSeriesStore.State.SKIPPED);
+                    update(store, batch.id(), id, OfflineSeriesStore.State.SKIPPED, OfflineSeriesStore.Reason.SOURCE_CHANGED);
                     continue;
                 }
                 if (!sameSubscription(batch)) {
                     subscriptionValid = false;
-                    update(store, batch.id(), id, OfflineSeriesStore.State.SKIPPED);
+                    update(store, batch.id(), id, OfflineSeriesStore.State.SKIPPED, OfflineSeriesStore.Reason.SOURCE_CHANGED);
                     continue;
                 }
 
-                VodDownloadPlan plan;
+                OfflineSeriesResolver.Resolution resolution;
                 try {
-                    plan = resolve(batch, episode);
+                    resolution = resolve(batch, episode);
                 } catch (Exception e) {
                     update(store, batch.id(), id, removed(removals, id)
                             ? OfflineSeriesStore.State.PENDING
@@ -189,12 +189,16 @@ public final class OfflineSeriesDownloads {
                 }
                 if (!sameSubscription(batch)) {
                     subscriptionValid = false;
-                    update(store, batch.id(), id, OfflineSeriesStore.State.SKIPPED);
+                    update(store, batch.id(), id, OfflineSeriesStore.State.SKIPPED, OfflineSeriesStore.Reason.SOURCE_CHANGED);
                     continue;
                 }
-                if (plan == null || plan.getRejection() != null || plan.getTarget() == null
-                        || !id.equals(plan.getTarget().getId())) {
-                    update(store, batch.id(), id, OfflineSeriesStore.State.SKIPPED);
+                VodDownloadPlan plan = resolution.plan();
+                if (plan == null || plan.getRejection() != null) {
+                    update(store, batch.id(), id, OfflineSeriesStore.State.SKIPPED, resolution.reason());
+                    continue;
+                }
+                if (plan.getTarget() == null || !id.equals(plan.getTarget().getId())) {
+                    update(store, batch.id(), id, OfflineSeriesStore.State.SKIPPED, OfflineSeriesStore.Reason.TARGET_CHANGED);
                     continue;
                 }
 
@@ -266,12 +270,12 @@ public final class OfflineSeriesDownloads {
         return onMain(() -> downloads.seriesState(id));
     }
 
-    private static VodDownloadPlan resolve(Batch batch, Episode episode) throws Exception {
+    private static OfflineSeriesResolver.Resolution resolve(Batch batch, Episode episode) throws Exception {
         if (RESOLVER_RUNNING.get()) {
             // A previously timed-out job is still running; do not queue more full timeouts.
             throw new IOException("Series episode resolution is still busy");
         }
-        Future<VodDownloadPlan> future;
+        Future<OfflineSeriesResolver.Resolution> future;
         try {
             future = RESOLVER_EXECUTOR.submit(() -> {
                 if (!RESOLVER_RUNNING.compareAndSet(false, true)) {
@@ -362,9 +366,14 @@ public final class OfflineSeriesDownloads {
     }
 
     private static void update(@Nullable OfflineSeriesStore store, String seriesId, String episodeId, OfflineSeriesStore.State state) {
+        update(store, seriesId, episodeId, state, null);
+    }
+
+    private static void update(@Nullable OfflineSeriesStore store, String seriesId, String episodeId, OfflineSeriesStore.State state,
+                               @Nullable OfflineSeriesStore.Reason reason) {
         if (store == null) return;
         try {
-            store.update(seriesId, episodeId, state);
+            store.update(seriesId, episodeId, state, reason);
         } catch (RuntimeException ignored) {
             // Keep preparing the remaining episodes.
         }

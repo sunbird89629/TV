@@ -8,4 +8,24 @@
     <string name="series_count_progress">%1$d/%2$d</string>
     <string name="series_ready_retry">Ready to retry</string>
     <string name="series_skipped">Skipped</string>
+    <string name="series_skip_with_reason">%1$s · %2$s</string>
+    <string name="series_skip_source_changed">Original source not confirmed</string>
+    <string name="series_skip_no_source">Episode source missing</string>
+    <string name="series_skip_unsupported_source">Source not downloadable</string>
+    <string name="series_skip_requires_parse">Requires playback parser</string>
+    <string name="series_skip_requires_parse_source_flag">Playback result requires a parser</string>
+    <string name="series_skip_requires_parse_config">Current configuration requires a parser</string>
+    <string name="series_skip_requires_parse_play_url">Playback result has an address prefix</string>
+    <string name="series_skip_playback_auth">Requires playback authentication</string>
+    <string name="series_skip_expanded_episode">Source returned multiple episode entries</string>
+    <string name="series_skip_line_changed">Source returned a different line</string>
+    <string name="series_skip_quality_mismatch">Selected quality unavailable</string>
+    <string name="series_skip_plan_unavailable">Episode unavailable</string>
+    <string name="series_skip_plan_not_resolved">Source not resolved</string>
+    <string name="series_skip_plan_live">Live playback</string>
+    <string name="series_skip_plan_drm">DRM protected</string>
+    <string name="series_skip_plan_unsupported_source">Unsupported source</string>
+    <string name="series_skip_plan_unsupported_multiple">Multi-part episode</string>
+    <string name="series_skip_plan_unsupported_format">Unsupported format</string>
+    <string name="series_skip_target_changed">Episode changed</string>
 </resources>
