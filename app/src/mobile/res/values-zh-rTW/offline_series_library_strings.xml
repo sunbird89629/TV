@@ -28,4 +28,17 @@
     <string name="series_skip_plan_unsupported_multiple">多段劇集</string>
     <string name="series_skip_plan_unsupported_format">不支援的格式</string>
     <string name="series_skip_target_changed">劇集識別已變更</string>
+    <string name="series_completed_count">已完成 %1$d/%2$d</string>
+    <string name="series_state_preparing">準備中</string>
+    <string name="series_chip_count">%1$s %2$d</string>
+    <string name="series_play_episode">播放 %1$s</string>
+    <string name="series_failed_jump">顯示「%1$s」的失敗劇集</string>
+    <string name="series_fail_resolution_failed">解析來源失敗</string>
+    <string name="series_fail_preparation_failed">準備下載失敗</string>
+    <string name="series_fail_transfer_failed">媒體傳輸失敗</string>
+    <string name="series_fail_media_access_denied">伺服器拒絕存取媒體</string>
+    <string name="series_fail_media_not_found">媒體連結已失效</string>
+    <string name="series_fail_media_server_error">伺服器回傳錯誤</string>
+    <string name="series_filter_clear">顯示全部劇集</string>
+    <string name="series_filter_active">僅顯示「%1$s」的失敗劇集</string>
 </resources>

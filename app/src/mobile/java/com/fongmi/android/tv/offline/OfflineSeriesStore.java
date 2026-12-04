@@ -21,13 +21,17 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 
 /**
  * Durable grouping index for whole-series offline downloads.
  *
- * <p>This store keeps only the user-visible grouping: a series id and labels, plus the ordered
- * episode ids and titles that belong to it. It deliberately never stores a media URL, HTTP
- * header, credential or player position. It also does not mirror media3 task state: the
+ * <p>This app-private store keeps the group labels, episode order and pause and delete decisions.
+ * It retains the approved source identity so resume and retry can look up the episode again.
+ * Some sources use a URL as the original episode key. The resolved request and HTTP headers
+ * stay with Media3. The store does not mirror Media3 task state: the
  * {@link State} recorded here is the producer's bookkeeping (was the episode submitted, did the
  * producer skip it, did submission fail) and the downloads list keeps media3 as the source of
  * truth for queued/running/completed progress. A group item whose id has no media3 record is
@@ -35,14 +39,14 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *
  * <p>Writes are serialized with a process-wide lock and persisted with a synchronous commit, so
  * two callers (the batch producer and the downloads list) can hold their own instance while
- * still observing each other's updates across process restarts. Payloads are small; the JSON is
- * decoded on read rather than cached so instances cannot drift.</p>
+ * still observing each other's updates across process restarts. Readers share a decoded snapshot
+ * until the payload changes.</p>
  *
- * <p>A skipped episode also records one {@link Reason} code explaining why the producer skipped
- * it. Only the closed code is stored, never a message, URL, header or exception text; the
- * downloads list maps it to a localized label. The reason is optional: rows written by an older
- * build (and rows a future build may write with an unknown code) have no usable reason and keep
- * the generic skip label.</p>
+ * <p>A skipped or failed episode also records one closed {@link Reason} code explaining why the
+ * producer stopped it. Only the code is stored, never a message, URL, header or exception text;
+ * the downloads list maps it to a localized label. The reason is optional: rows written by an
+ * older build (and rows a future build may write with an unknown code) have no usable reason and
+ * keep the generic label.</p>
  *
  * <p>Merge rules for {@link #save(Series)}:</p>
  * <ul>
@@ -63,10 +67,10 @@ public final class OfflineSeriesStore {
     }
 
     /**
-     * Closed set of diagnostic codes explaining a {@link State#SKIPPED} episode. The constants are
-     * persisted by name, so they must stay stable; an unknown persisted name decodes to no reason
-     * instead of failing the library. The names deliberately carry no user text: localization
-     * lives in the mobile string resources.
+     * Closed set of diagnostic codes explaining a {@link State#SKIPPED} or {@link State#FAILED}
+     * episode. The constants are persisted by name, so they must stay stable; an unknown persisted
+     * name decodes to no reason instead of failing the library. The names deliberately carry no
+     * user text: localization lives in the mobile string resources.
      */
     public enum Reason {
         /** The batch could not confirm the original subscription and site definition. */
@@ -110,7 +114,20 @@ public final class OfflineSeriesStore {
         /** {@link com.fongmi.android.tv.playback.vod.VodDownloadPlan.Rejection#UNSUPPORTED_FORMAT}. */
         PLAN_UNSUPPORTED_FORMAT,
         /** The resolved plan no longer belongs to the approved episode identity. */
-        TARGET_CHANGED
+        TARGET_CHANGED,
+        /** Resolving the original source failed or timed out; a retry may succeed. */
+        RESOLUTION_FAILED,
+        /** The media3 prepare/add step failed; a retry may succeed. */
+        PREPARATION_FAILED,
+        TRANSFER_FAILED,
+        MEDIA_ACCESS_DENIED,
+        MEDIA_NOT_FOUND,
+        MEDIA_SERVER_ERROR;
+
+        boolean isRetryableResolutionIssue() {
+            return this == SOURCE_CHANGED || this == NO_SOURCE
+                    || this == LINE_CHANGED || this == QUALITY_MISMATCH;
+        }
     }
 
     public record Episode(String id, String title, State state, @Nullable Reason reason) {
@@ -119,7 +136,7 @@ public final class OfflineSeriesStore {
             id = normalize(id);
             title = normalize(title);
             state = state == null ? State.PENDING : state;
-            reason = state == State.SKIPPED ? reason : null;
+            reason = state == State.SKIPPED || state == State.FAILED ? reason : null;
         }
 
         public Episode(String id, String title, State state) {
@@ -127,7 +144,62 @@ public final class OfflineSeriesStore {
         }
     }
 
-    public record Series(String id, String title, String line, String quality, List<Episode> episodes) {
+    /**
+     * Durable, original-source context for one download group.
+     *
+     * <p>This is the information the user approved: a subscription fingerprint, site key, line and
+     * quality position. It deliberately contains no subscription URL (which may carry a token), no
+     * resolved media URL, HTTP header or player position, so retrying can resolve the source again
+     * instead of replaying an expired address.
+     * A row written before this context existed simply has none, and callers must fall back to the
+     * record's own request or ask the user to download again from the playback page.</p>
+     */
+    static record Source(String subscriptionFingerprint, String siteKey, String lineKey, String lineLabel,
+                         String qualityLabel, int qualityPosition, boolean builtin, boolean useParse) {
+
+        Source {
+            subscriptionFingerprint = normalize(subscriptionFingerprint);
+            siteKey = normalize(siteKey);
+            lineKey = normalize(lineKey);
+            lineLabel = normalize(lineLabel);
+            qualityLabel = normalize(qualityLabel);
+            qualityPosition = Math.max(0, qualityPosition);
+        }
+    }
+
+    /** Original identity of one approved episode; never a resolved URL or request header. */
+    static record SourceEpisode(String sourceId, String vodId, String vodName, String lineName,
+                                String episodeKey, String episodeName, String qualityKey,
+                                String qualityName) {
+
+        SourceEpisode {
+            sourceId = normalize(sourceId);
+            vodId = normalize(vodId);
+            vodName = normalize(vodName);
+            lineName = normalize(lineName);
+            episodeKey = normalize(episodeKey);
+            episodeName = normalize(episodeName);
+            qualityKey = normalize(qualityKey);
+            qualityName = normalize(qualityName);
+        }
+    }
+
+    /** Immutable snapshot of a group's original source context and its per-episode identities. */
+    static record GroupSource(@Nullable Source source, Map<String, SourceEpisode> episodes) {
+
+        GroupSource {
+            episodes = episodes == null
+                    ? Collections.emptyMap()
+                    : Collections.unmodifiableMap(new LinkedHashMap<>(episodes));
+        }
+    }
+
+    public record Series(String id, String title, String line, String quality, List<Episode> episodes,
+                         long submittedAt, boolean paused) {
+
+        public Series(String id, String title, String line, String quality, List<Episode> episodes) {
+            this(id, title, line, quality, episodes, 0, false);
+        }
 
         public Series {
             id = normalize(id);
@@ -155,6 +227,8 @@ public final class OfflineSeriesStore {
     private static final Object LOCK = new Object();
     private static final List<Listener> LISTENERS = new CopyOnWriteArrayList<>();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static String cachedPayload;
+    private static Library cachedLibrary;
 
     private final SharedPreferences preferences;
 
@@ -172,15 +246,188 @@ public final class OfflineSeriesStore {
      * dropped; duplicate incoming ids keep the first submitted position and labels.</p>
      */
     public void save(Series series) {
+        save(series, null, null);
+    }
+
+    /**
+     * Merges the submitted series and stores (or refreshes) the original source context in the
+     * same synchronous commit. Passing {@code null} leaves any existing context untouched.
+     */
+    void save(Series series, @Nullable Source source, @Nullable Map<String, SourceEpisode> episodes) {
         if (series == null || series.id().isEmpty()) return;
         boolean changed;
         synchronized (LOCK) {
             String before = read();
             Library library = decode(before);
             merge(library, series);
+            StoredSeries target = library.find(series.id());
+            if (target != null) {
+                if (source != null) target.source = source;
+                if (episodes != null) {
+                    // Explicit submissions replace the source snapshot for these episodes.
+                    for (Episode episode : series.episodes()) {
+                        if (!episodes.containsKey(episode.id())) {
+                            target.sourceEpisodes.remove(episode.id());
+                        }
+                    }
+                    for (Map.Entry<String, SourceEpisode> entry : episodes.entrySet()) {
+                        String id = normalize(entry.getKey());
+                        SourceEpisode value = entry.getValue();
+                        if (!id.isEmpty() && value != null && !value.sourceId().isEmpty()) {
+                            target.sourceEpisodes.put(id, value);
+                        }
+                    }
+                }
+            }
             changed = persist(before, encode(library));
         }
         if (changed) notifyListeners();
+    }
+
+    /** True when the group was submitted at least once, even if its source context is missing. */
+    boolean hasSeries(@Nullable String seriesId) {
+        String id = normalize(seriesId);
+        if (id.isEmpty()) return false;
+        synchronized (LOCK) {
+            return readLibrary().find(id) != null;
+        }
+    }
+
+    /** Original source context, or {@code null} for a group written before context was stored. */
+    @Nullable
+    GroupSource source(@Nullable String seriesId) {
+        String id = normalize(seriesId);
+        if (id.isEmpty()) return null;
+        synchronized (LOCK) {
+            StoredSeries target = readLibrary().find(id);
+            if (target == null || (target.source == null && target.sourceEpisodes.isEmpty())) return null;
+            return new GroupSource(target.source, target.sourceEpisodes);
+        }
+    }
+
+    /** Durable whole-group pause flag. It is independent of the download list's record state. */
+    boolean isPaused(@Nullable String seriesId) {
+        String id = normalize(seriesId);
+        if (id.isEmpty()) return false;
+        synchronized (LOCK) {
+            StoredSeries target = readLibrary().find(id);
+            return target != null && target.paused;
+        }
+    }
+
+    /**
+     * True when any group containing this exact episode id is whole-group paused. Membership is
+     * matched by the stored episode id, never by title or by the caller's current list.
+     */
+    boolean isPausedEpisode(@Nullable String episodeId) {
+        String id = normalize(episodeId);
+        if (id.isEmpty()) return false;
+        synchronized (LOCK) {
+            for (StoredSeries series : readLibrary().series) {
+                if (!series.paused) continue;
+                for (StoredEpisode episode : series.episodes) {
+                    if (episode.id.equals(id)) return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    /**
+     * Writes the durable pause flag. Unknown groups are ignored: a legacy single record has no
+     * group row, and its pause state stays in media3 alone.
+     */
+    boolean setPaused(@Nullable String seriesId, boolean paused) {
+        String id = normalize(seriesId);
+        if (id.isEmpty()) return false;
+        boolean changed;
+        synchronized (LOCK) {
+            String before = read();
+            Library library = decode(before);
+            StoredSeries target = library.find(id);
+            if (target == null || target.paused == paused) return false;
+            target.paused = paused;
+            changed = persist(before, encode(library));
+        }
+        if (changed) notifyListeners();
+        return changed;
+    }
+
+    /**
+     * Remembers that the user deleted one media3 record, so a later resume cannot mistake the
+     * remaining bookkeeping for an approved episode that was never enqueued. A new explicit
+     * submission of the same episode clears the tombstone.
+     */
+    boolean markRemoved(@Nullable String episodeId) {
+        String id = normalize(episodeId);
+        if (id.isEmpty()) return false;
+        boolean changed = false;
+        synchronized (LOCK) {
+            String before = read();
+            Library library = decode(before);
+            for (StoredSeries series : library.series) {
+                for (StoredEpisode episode : series.episodes) {
+                    if (episode.id.equals(id) && !episode.removed) {
+                        episode.removed = true;
+                        changed = true;
+                    }
+                }
+            }
+            if (changed) changed = persist(before, encode(library));
+        }
+        if (changed) notifyListeners();
+        return changed;
+    }
+
+    /** True when the user deleted the record and has not explicitly submitted it again. */
+    boolean isRemoved(@Nullable String seriesId, @Nullable String episodeId) {
+        String series = normalize(seriesId);
+        String episode = normalize(episodeId);
+        if (series.isEmpty() || episode.isEmpty()) return false;
+        synchronized (LOCK) {
+            StoredSeries target = readLibrary().find(series);
+            if (target == null) return false;
+            for (StoredEpisode stored : target.episodes) {
+                if (stored.id.equals(episode)) return stored.removed;
+            }
+            return false;
+        }
+    }
+
+    /** Tombstone lookup without knowing which group owns the recorded id. */
+    boolean isRemoved(@Nullable String episodeId) {
+        String id = normalize(episodeId);
+        if (id.isEmpty()) return false;
+        synchronized (LOCK) {
+            for (StoredSeries series : readLibrary().series) {
+                for (StoredEpisode episode : series.episodes) {
+                    if (episode.id.equals(id) && episode.removed) return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    /**
+     * Stable one-way fingerprint of the active subscription URL. Keeping only this prevents a
+     * token-bearing URL from being copied into the grouping store while still proving that the
+     * current subscription is the one the user approved.
+     */
+    static String fingerprint(@Nullable String value) {
+        String text = normalize(value);
+        try {
+            byte[] bytes = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
+            char[] hex = new char[bytes.length * 2];
+            char[] digits = "0123456789abcdef".toCharArray();
+            for (int i = 0; i < bytes.length; i++) {
+                int current = bytes[i] & 0xff;
+                hex[i * 2] = digits[current >>> 4];
+                hex[i * 2 + 1] = digits[current & 0x0f];
+            }
+            return new String(hex);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is unavailable", e);
+        }
     }
 
     /** Records the producer's bookkeeping for one known episode. Unknown ids are ignored. */
@@ -189,9 +436,8 @@ public final class OfflineSeriesStore {
     }
 
     /**
-     * Records the producer's bookkeeping and, for {@link State#SKIPPED} only, the closed reason
-     * code. Any other state stores no reason, so a retried or failed episode can never keep a
-     * stale skip explanation. Unknown ids are ignored.
+     * Records the producer's state. Only failed and skipped episodes keep a reason code.
+     * Unknown episode IDs are ignored.
      */
     public void update(String seriesId, String episodeId, State state, @Nullable Reason reason) {
         if (seriesId == null || episodeId == null || state == null) return;
@@ -208,17 +454,38 @@ public final class OfflineSeriesStore {
         if (changed) notifyListeners();
     }
 
+    /** Records the final transfer error for an exact episode in the library. */
+    void recordTransferFailure(String id, Reason reason) {
+        boolean changed = false;
+        synchronized (LOCK) {
+            String before = read();
+            Library library = decode(before);
+            for (StoredSeries series : library.series) {
+                for (StoredEpisode episode : series.episodes) {
+                    if (!episode.id.equals(id) || episode.removed || episode.state == State.SKIPPED) continue;
+                    if (episode.state == State.FAILED && episode.reason == reason) continue;
+                    episode.state = State.FAILED;
+                    episode.reason = reason;
+                    changed = true;
+                }
+            }
+            if (changed) changed = persist(before, encode(library));
+        }
+        if (changed) notifyListeners();
+    }
+
     /** Immutable ordered snapshot, newest submitted series first. */
     public List<Series> list() {
         synchronized (LOCK) {
-            Library library = decode(read());
+            Library library = readLibrary();
             List<Series> result = new ArrayList<>(library.series.size());
             for (StoredSeries stored : library.series) {
                 List<Episode> episodes = new ArrayList<>(stored.episodes.size());
                 for (StoredEpisode episode : stored.episodes) {
                     episodes.add(new Episode(episode.id, episode.title, episode.state, episode.reason));
                 }
-                result.add(new Series(stored.id, stored.title, stored.line, stored.quality, episodes));
+                result.add(new Series(stored.id, stored.title, stored.line, stored.quality, episodes,
+                        stored.submittedAt, stored.paused));
             }
             return Collections.unmodifiableList(result);
         }
@@ -261,6 +528,7 @@ public final class OfflineSeriesStore {
         target.line = refresh(target.line, incoming.line());
         target.quality = refresh(target.quality, incoming.quality());
         target.order = ++library.sequence;
+        target.submittedAt = System.currentTimeMillis();
 
         Map<String, StoredEpisode> previous = new LinkedHashMap<>();
         for (StoredEpisode episode : target.episodes) previous.putIfAbsent(episode.id, episode);
@@ -280,7 +548,10 @@ public final class OfflineSeriesStore {
                 state = old.state;
                 reason = old.reason;
             }
-            merged.add(new StoredEpisode(episode.id(), title, state, reason));
+            StoredEpisode next = new StoredEpisode(episode.id(), title, state, reason);
+            // An explicit submission is the user asking for this episode again.
+            next.removed = false;
+            merged.add(next);
         }
         for (StoredEpisode old : target.episodes) {
             if (!seen.contains(old.id)) merged.add(old);
@@ -291,7 +562,7 @@ public final class OfflineSeriesStore {
     private static boolean update(Library library, String seriesId, String episodeId, State state, @Nullable Reason reason) {
         StoredSeries target = library.find(seriesId);
         if (target == null) return false;
-        Reason next = state == State.SKIPPED ? reason : null;
+        Reason next = state == State.SKIPPED || state == State.FAILED ? reason : null;
         for (StoredEpisode episode : target.episodes) {
             if (!episode.id.equals(episodeId)) continue;
             if (episode.state == state && episode.reason == next) return false;
@@ -323,6 +594,16 @@ public final class OfflineSeriesStore {
         } catch (RuntimeException ignored) {
             return null;
         }
+    }
+
+    /** Call under LOCK. Mutations decode their own copy. */
+    private Library readLibrary() {
+        String payload = read();
+        if (cachedLibrary == null || !Objects.equals(cachedPayload, payload)) {
+            cachedLibrary = decode(payload);
+            cachedPayload = payload;
+        }
+        return cachedLibrary;
     }
 
     private static Library decode(@Nullable String raw) {
@@ -360,7 +641,23 @@ public final class OfflineSeriesStore {
         series.title = normalize(string(object, "title"));
         series.line = normalize(string(object, "line"));
         series.quality = normalize(string(object, "quality"));
+        series.paused = bool(object, "paused", false);
         series.order = number(object, "order", 0L);
+        series.submittedAt = number(object, "submittedAt", 0L);
+        JsonElement source = object.get("source");
+        if (source != null && source.isJsonObject()) {
+            series.source = decodeSource(source.getAsJsonObject());
+        }
+        JsonElement sources = object.get("sourceEpisodes");
+        if (sources != null && sources.isJsonObject()) {
+            for (Map.Entry<String, JsonElement> entry : sources.getAsJsonObject().entrySet()) {
+                String episodeId = normalize(entry.getKey());
+                if (episodeId.isEmpty() || entry.getValue() == null || !entry.getValue().isJsonObject()) continue;
+                SourceEpisode sourceEpisode = decodeSourceEpisode(entry.getValue().getAsJsonObject());
+                if (sourceEpisode.sourceId().isEmpty()) continue;
+                series.sourceEpisodes.put(episodeId, sourceEpisode);
+            }
+        }
         JsonElement episodes = object.get("episodes");
         if (episodes != null && episodes.isJsonArray()) {
             Set<String> ids = new LinkedHashSet<>();
@@ -369,7 +666,14 @@ public final class OfflineSeriesStore {
                 JsonObject episode = element.getAsJsonObject();
                 String episodeId = normalize(string(episode, "id"));
                 if (episodeId.isEmpty() || !ids.add(episodeId)) continue;
-                series.episodes.add(new StoredEpisode(episodeId, normalize(string(episode, "title")), state(string(episode, "state")), reason(string(episode, "reason"))));
+                Reason reason = reason(string(episode, "reason"));
+                State state = state(string(episode, "state"));
+                if (state == State.SKIPPED && reason != null && reason.isRetryableResolutionIssue()) {
+                    state = State.FAILED;
+                }
+                StoredEpisode stored = new StoredEpisode(episodeId, normalize(string(episode, "title")), state, reason);
+                stored.removed = bool(episode, "removed", false);
+                series.episodes.add(stored);
             }
         }
         return series;
@@ -387,6 +691,17 @@ public final class OfflineSeriesStore {
             object.addProperty("line", series.line);
             object.addProperty("quality", series.quality);
             object.addProperty("order", series.order);
+            if (series.submittedAt > 0) object.addProperty("submittedAt", series.submittedAt);
+            if (series.paused) object.addProperty("paused", true);
+            if (series.source != null) object.add("source", encodeSource(series.source));
+            if (!series.sourceEpisodes.isEmpty()) {
+                JsonObject sources = new JsonObject();
+                for (Map.Entry<String, SourceEpisode> entry : series.sourceEpisodes.entrySet()) {
+                    if (entry.getKey() == null || entry.getKey().isEmpty() || entry.getValue() == null) continue;
+                    sources.add(entry.getKey(), encodeSourceEpisode(entry.getValue()));
+                }
+                object.add("sourceEpisodes", sources);
+            }
             JsonArray episodes = new JsonArray();
             for (StoredEpisode episode : series.episodes) {
                 JsonObject item = new JsonObject();
@@ -396,6 +711,7 @@ public final class OfflineSeriesStore {
                 // Additive and optional: older payloads have no reason, and a reader that does
                 // not know the code must fall back to the generic skip label rather than fail.
                 if (episode.reason != null) item.addProperty("reason", episode.reason.name());
+                if (episode.removed) item.addProperty("removed", true);
                 episodes.add(item);
             }
             object.add("episodes", episodes);
@@ -403,6 +719,63 @@ public final class OfflineSeriesStore {
         }
         root.add("series", array);
         return root.toString();
+    }
+
+    private static Source decodeSource(JsonObject object) {
+        String fingerprint = string(object, "subscriptionFingerprint");
+        if (fingerprint.isEmpty() && object.has("subscriptionUrl")) {
+            // Migrate the short-lived prototype field without writing the URL back out.
+            fingerprint = fingerprint(string(object, "subscriptionUrl"));
+        }
+        return new Source(
+                fingerprint,
+                string(object, "siteKey"),
+                string(object, "lineKey"),
+                string(object, "lineLabel"),
+                string(object, "qualityLabel"),
+                (int) number(object, "qualityPosition", 0L),
+                bool(object, "builtin", false),
+                bool(object, "useParse", false)
+        );
+    }
+
+    private static JsonObject encodeSource(Source source) {
+        JsonObject object = new JsonObject();
+        object.addProperty("subscriptionFingerprint", source.subscriptionFingerprint());
+        object.addProperty("siteKey", source.siteKey());
+        object.addProperty("lineKey", source.lineKey());
+        object.addProperty("lineLabel", source.lineLabel());
+        object.addProperty("qualityLabel", source.qualityLabel());
+        object.addProperty("qualityPosition", source.qualityPosition());
+        object.addProperty("builtin", source.builtin());
+        object.addProperty("useParse", source.useParse());
+        return object;
+    }
+
+    private static SourceEpisode decodeSourceEpisode(JsonObject object) {
+        return new SourceEpisode(
+                string(object, "sourceId"),
+                string(object, "vodId"),
+                string(object, "vodName"),
+                string(object, "lineName"),
+                string(object, "episodeKey"),
+                string(object, "episodeName"),
+                string(object, "qualityKey"),
+                string(object, "qualityName")
+        );
+    }
+
+    private static JsonObject encodeSourceEpisode(SourceEpisode episode) {
+        JsonObject object = new JsonObject();
+        object.addProperty("sourceId", episode.sourceId());
+        object.addProperty("vodId", episode.vodId());
+        object.addProperty("vodName", episode.vodName());
+        object.addProperty("lineName", episode.lineName());
+        object.addProperty("episodeKey", episode.episodeKey());
+        object.addProperty("episodeName", episode.episodeName());
+        object.addProperty("qualityKey", episode.qualityKey());
+        object.addProperty("qualityName", episode.qualityName());
+        return object;
     }
 
     private static State state(@Nullable String value) {
@@ -454,6 +827,16 @@ public final class OfflineSeriesStore {
         }
     }
 
+    private static boolean bool(JsonObject object, String name, boolean fallback) {
+        JsonElement element = object.get(name);
+        if (element == null || !element.isJsonPrimitive()) return fallback;
+        try {
+            return element.getAsBoolean();
+        } catch (RuntimeException ignored) {
+            return fallback;
+        }
+    }
+
     private static String normalize(@Nullable String value) {
         return value == null ? "" : value.trim();
     }
@@ -476,7 +859,12 @@ public final class OfflineSeriesStore {
         String title = "";
         String line = "";
         String quality = "";
+        @Nullable
+        Source source;
+        final Map<String, SourceEpisode> sourceEpisodes = new LinkedHashMap<>();
+        boolean paused;
         long order;
+        long submittedAt;
 
         StoredSeries(String id) {
             this.id = id;
@@ -489,12 +877,13 @@ public final class OfflineSeriesStore {
         State state;
         @Nullable
         Reason reason;
+        boolean removed;
 
         StoredEpisode(String id, String title, State state, @Nullable Reason reason) {
             this.id = id;
             this.title = title;
             this.state = state;
-            this.reason = state == State.SKIPPED ? reason : null;
+            this.reason = state == State.SKIPPED || state == State.FAILED ? reason : null;
         }
     }
 }

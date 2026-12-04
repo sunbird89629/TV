@@ -19,4 +19,5 @@
     <string name="downloads_confirm_remove">删除「%1$s」的下载数据？</string>
     <string name="downloads_play_error">无法播放这条下载</string>
     <string name="downloads_back">返回</string>
+    <string name="downloads_size_progress">%1$s / %2$s</string>
 </resources>

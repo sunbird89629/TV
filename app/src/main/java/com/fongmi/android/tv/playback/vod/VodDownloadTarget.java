@@ -110,6 +110,51 @@ public final class VodDownloadTarget {
         return qualityName;
     }
 
+    public String getSiteKey() {
+        return siteKey;
+    }
+
+    public String getSubscriptionKey() {
+        return subscriptionKey;
+    }
+
+    public String getVodId() {
+        return vodId;
+    }
+
+    public String getLineKey() {
+        return lineKey;
+    }
+
+    public String getEpisodeKey() {
+        return episodeKey;
+    }
+
+    public String getQualityKey() {
+        return qualityKey;
+    }
+
+    /**
+     * Rebuilds a target from its persisted original identity. The parts never contain a resolved
+     * URL or headers; retaining them lets a retry resolve the source again with the same download
+     * id and the same line/quality.
+     */
+    @Nullable
+    public static VodDownloadTarget restore(@Nullable String siteKey, @Nullable String subscriptionKey,
+                                            @Nullable String vodId, @Nullable String vodName,
+                                            @Nullable String lineKey, @Nullable String lineName,
+                                            @Nullable String episodeKey, @Nullable String episodeName,
+                                            @Nullable String qualityKey, @Nullable String qualityName) {
+        siteKey = value(siteKey);
+        subscriptionKey = value(subscriptionKey);
+        vodId = value(vodId);
+        episodeKey = value(episodeKey);
+        if (siteKey.isEmpty() || vodId.isEmpty() || episodeKey.isEmpty()) return null;
+        return new VodDownloadTarget(siteKey, subscriptionKey, vodId, value(vodName),
+                value(lineKey), value(lineName), episodeKey, value(episodeName),
+                value(qualityKey), value(qualityName));
+    }
+
     private static String qualityName(@Nullable Result quality, int qualityPosition) {
         if (quality == null || quality.getUrl().getValues().isEmpty()) return "";
         if (!quality.getUrl().isMulti()) return "";

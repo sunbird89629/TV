@@ -1,19 +1,23 @@
 package com.fongmi.android.tv.offline;
 
 import android.content.Context;
-import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 
 import androidx.annotation.Nullable;
+import androidx.media3.exoplayer.offline.Download;
 
 import com.fongmi.android.tv.bean.Site;
+import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.playback.vod.VodDownloadPlan;
 import com.fongmi.android.tv.playback.vod.VodDownloadTarget;
 
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -30,6 +34,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 
 /**
  * Bounded whole-series download preparation.
@@ -44,6 +49,12 @@ import java.util.concurrent.atomic.AtomicReference;
  * worker holds only the application context, so it keeps running after the player screen closes.
  * If the process stops, starting the same batch again inspects the download index and fills only
  * the missing or failed episodes.</p>
+ *
+ * <p>The group pause is durable and covers active, queued and not-yet-enqueued episodes. Resume
+ * reconnects approved episodes that never reached media3, using the stored original source
+ * context, while leaving an individually paused record stopped. Retry re-resolves only failed
+ * episodes from that same line and quality; an older record without context stays a media3 retry
+ * and is never silently re-added after deletion.</p>
  */
 public final class OfflineSeriesDownloads {
 
@@ -55,6 +66,11 @@ public final class OfflineSeriesDownloads {
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Set<String> PREPARING = ConcurrentHashMap.newKeySet();
+    private static final Map<String, Batch> RERUN = new ConcurrentHashMap<>();
+    // Main-thread only. Keep the approved snapshot for in-process resume, including source
+    // addresses that the store deliberately does not persist.
+    private static final Map<String, Batch> ACTIVE_BATCHES = new HashMap<>();
+    private static final Map<String, Batch> PAUSED_BATCHES = new HashMap<>();
     private static final ExecutorService PREPARE_EXECUTOR = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "offline-series-prepare");
         thread.setDaemon(true);
@@ -88,7 +104,299 @@ public final class OfflineSeriesDownloads {
         }
         if (context == null || batch == null || batch.id().trim().isEmpty() || batch.episodes().isEmpty()) return false;
         String key = batch.id().trim();
-        if (!PREPARING.add(key)) return false;
+        if (PREPARING.contains(key)) return false;
+        // Persist the approved snapshot before the worker starts so a process stop cannot lose
+        // episodes that were approved but not yet enqueued.
+        OfflineSeriesStore store = store(context);
+        OfflineDownloads downloads = downloads(context);
+        if (downloads != null) downloads.clearRemoved(ids(batch));
+        Map<String, Long> removals = OfflineDownloads.captureRemovalEpochs(ids(batch));
+        save(store, series(batch, initialStates(downloads, batch), removals), batch);
+        if (isPaused(store, key)) {
+            PAUSED_BATCHES.merge(key, batch, OfflineSeriesDownloads::mergeBatches);
+            return true;
+        }
+        return submit(context, key, batch);
+    }
+
+    /**
+     * Durable whole-group pause flag, including episodes that are still being prepared. A legacy
+     * single record has no group row, so its media3 stop reason is also consulted.
+     */
+    public static boolean isPaused(Context context, String groupId) {
+        String key = normalize(groupId);
+        if (key.isEmpty()) return false;
+        OfflineSeriesStore store = store(context);
+        if (store != null && store.isPaused(key)) return true;
+        Context app = application(context);
+        if (app == null) return false;
+        try {
+            Boolean paused = onMain(() -> {
+                Download download = OfflineDownloads.get(app).download(key);
+                return download != null && (download.stopReason == OfflineDownloads.STOP_REASON_PAUSED
+                        || download.stopReason == OfflineDownloads.STOP_REASON_SERIES_PAUSED);
+            });
+            return Boolean.TRUE.equals(paused);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    /** True while a batch, resume or retry worker is running for this group. */
+    public static boolean isPreparing(String groupId) {
+        String key = normalize(groupId);
+        return !key.isEmpty() && PREPARING.contains(key);
+    }
+
+    /**
+     * Whole-group pause. The group's current store membership decides the episodes, so an empty
+     * list is valid and an episode added concurrently is still covered by the durable group flag.
+     * For a legacy record whose groupId is its own episode id, the supplied list (or that id) is
+     * the media3 fallback. Use {@link #pauseEpisode(Context, String, String)} for one episode.
+     *
+     * <p>Must be called on the main thread; a caller on another thread is posted there. Active,
+     * queued and preparing episodes are all covered: an asynchronous prepare is cancelled and
+     * re-checked before it can enqueue.</p>
+     */
+    public static void pause(Context context, String groupId, List<String> episodeIds) {
+        if (!isMain()) {
+            MAIN.post(() -> pause(context, groupId, episodeIds));
+            return;
+        }
+        String key = normalize(groupId);
+        if (key.isEmpty()) return;
+        OfflineSeriesStore store = store(context);
+        boolean known = store != null && store.hasSeries(key);
+        List<String> ids = known ? groupIds(store, key) : legacyIds(key, episodeIds);
+        if (known) {
+            store.setPaused(key, true);
+            Batch active = ACTIVE_BATCHES.get(key);
+            if (active != null) PAUSED_BATCHES.put(key, active);
+        }
+        OfflineDownloads downloads = downloads(context);
+        if (downloads == null) return;
+        for (String id : ids) {
+            downloads.cancelSeriesPrepare(id);
+            if (known) downloads.pauseSeries(id);
+            else downloads.pause(id);
+        }
+    }
+
+    /**
+     * Whole-group resume based on the group's current store membership. It reconnects approved
+     * pending episodes and releases only a whole-group pause; a single-episode pause is never
+     * released here. An empty list is valid, and a legacy record falls back to its supplied media3
+     * ids. Use {@link #resumeEpisode(Context, String, String)} for one episode.
+     */
+    public static void resume(Context context, String groupId, List<String> episodeIds) {
+        if (!isMain()) {
+            MAIN.post(() -> resume(context, groupId, episodeIds));
+            return;
+        }
+        String key = normalize(groupId);
+        if (key.isEmpty()) return;
+        OfflineSeriesStore store = store(context);
+        OfflineDownloads downloads = downloads(context);
+        boolean known = store != null && store.hasSeries(key);
+        boolean groupPaused = known && store.isPaused(key);
+        if (groupPaused) store.setPaused(key, false);
+        if (downloads == null) return;
+        if (!known) {
+            for (String id : legacyIds(key, episodeIds)) downloads.resume(id);
+            return;
+        }
+        List<String> ids = groupIds(store, key);
+        List<String> pending = new ArrayList<>();
+        for (String id : ids) {
+            if (groupPaused) downloads.resumeSeries(id);
+            Download record = downloads.download(id);
+            if (record == null && !store.isRemoved(key, id) && !downloads.isRemoved(id)
+                    && episodeState(store, key, id) == OfflineSeriesStore.State.PENDING) {
+                pending.add(id);
+            }
+        }
+        if (groupPaused) downloads.startResumedSeries();
+        Batch paused = PAUSED_BATCHES.remove(key);
+        if (pending.isEmpty()) return;
+        Batch batch = storedBatch(store, key, pending);
+        Batch retained = selectEpisodes(paused, pending);
+        if (retained != null) batch = batch == null ? retained : mergeBatches(batch, retained);
+        if (batch != null) submit(context, key, batch);
+    }
+
+    /**
+     * Pauses one exact episode without marking the whole group paused. If the group is already
+     * whole-paused, the group flag/reason is kept so a later group resume cannot release it.
+     */
+    public static void pauseEpisode(Context context, String groupId, String episodeId) {
+        if (!isMain()) {
+            MAIN.post(() -> pauseEpisode(context, groupId, episodeId));
+            return;
+        }
+        String id = normalize(episodeId);
+        if (id.isEmpty()) return;
+        OfflineSeriesStore store = store(context);
+        if (store != null && store.isPaused(normalize(groupId))) return;
+        OfflineDownloads downloads = downloads(context);
+        if (downloads == null) return;
+        downloads.cancelSeriesPrepare(id);
+        downloads.pause(id);
+    }
+
+    /**
+     * Resumes one exact episode. A whole-group pause is a guard: an episode action cannot bypass
+     * it. The caller should use {@link #resume(Context, String, List)} for the whole group.
+     */
+    public static void resumeEpisode(Context context, String groupId, String episodeId) {
+        if (!isMain()) {
+            MAIN.post(() -> resumeEpisode(context, groupId, episodeId));
+            return;
+        }
+        String key = normalize(groupId);
+        String id = normalize(episodeId);
+        if (id.isEmpty()) return;
+        OfflineSeriesStore store = store(context);
+        if (store != null && store.isPaused(key)) return;
+        OfflineDownloads downloads = downloads(context);
+        if (downloads == null) return;
+        downloads.resume(id);
+    }
+
+    /**
+     * Whether an old/failed episode still has enough original source identity to be resolved
+     * again under the current subscription. False means the UI should tell the user to return to
+     * the playback page and download it again.
+     */
+    public static boolean canResolve(Context context, String groupId, String episodeId) {
+        String key = normalize(groupId);
+        String id = normalize(episodeId);
+        if (key.isEmpty() || id.isEmpty()) return false;
+        OfflineSeriesStore store = store(context);
+        if (store == null) return false;
+        if (store.isRemoved(key, id)) return false;
+        OfflineSeriesStore.GroupSource contextInfo = store.source(key);
+        if (contextInfo == null || contextInfo.source() == null) return false;
+        OfflineSeriesStore.Source source = contextInfo.source();
+        String subscription = VodConfig.getUrl();
+        if (source.subscriptionFingerprint().isEmpty()
+                || !source.subscriptionFingerprint().equals(OfflineSeriesStore.fingerprint(subscription))) {
+            return false;
+        }
+        OfflineSeriesStore.SourceEpisode info = contextInfo.episodes().get(id);
+        if (info == null || info.sourceId().isEmpty()) return false;
+        VodDownloadTarget target = VodDownloadTarget.restore(source.siteKey(), subscription,
+                info.vodId(), info.vodName(), source.lineKey(), info.lineName(), info.episodeKey(),
+                info.episodeName(), info.qualityKey(), info.qualityName());
+        return target != null && id.equals(target.getId());
+    }
+
+    /**
+     * Retries only failed or old not-yet-enqueued episodes. An explicit {@code SKIPPED} decision is
+     * terminal and is never resolved again. With a stored source context the original line and
+     * quality are resolved again, so an expired media URL is replaced rather than replayed. A
+     * legacy record without context falls back to retrying its existing media3 request; it is not
+     * silently re-added after a delete because only a present failed record is touched.
+     */
+    public static void retry(Context context, String groupId, List<String> episodeIds) {
+        if (!isMain()) {
+            MAIN.post(() -> retry(context, groupId, episodeIds));
+            return;
+        }
+        String key = normalize(groupId);
+        if (key.isEmpty()) return;
+        List<String> ids = ids(episodeIds);
+        if (ids.isEmpty()) return;
+        OfflineSeriesStore store = store(context);
+        OfflineDownloads downloads = downloads(context);
+        if (downloads == null) return;
+        boolean known = store != null && store.hasSeries(key);
+        if (!known) {
+            for (String id : ids) downloads.retry(id);
+            return;
+        }
+        if (store.isPaused(key)) return;
+        List<String> candidates = new ArrayList<>();
+        for (String id : ids) {
+            OfflineSeriesStore.State state = episodeState(store, key, id);
+            // An explicit unsupported/skip decision is terminal until the user starts a new
+            // explicit download from the playback page. Retrying it would resolve it again.
+            if (state == OfflineSeriesStore.State.SKIPPED) continue;
+            if (store.isRemoved(key, id) || downloads.isRemoved(id)) continue;
+            Download record = downloads.download(id);
+            if (record == null) {
+                if (state != OfflineSeriesStore.State.FAILED
+                        && state != OfflineSeriesStore.State.PENDING) continue;
+            } else if (record.state != Download.STATE_FAILED) {
+                continue;
+            }
+            candidates.add(id);
+        }
+        if (candidates.isEmpty()) return;
+        Batch all = storedBatch(store, key, candidates);
+        if (all == null) {
+            for (String id : candidates) {
+                if (downloads.download(id) != null) downloads.retry(id);
+            }
+            return;
+        }
+        List<Episode> retryable = new ArrayList<>();
+        for (String id : candidates) {
+            Episode episode = find(all, id);
+            if (episode != null) {
+                retryable.add(episode);
+            } else if (downloads.download(id) != null) {
+                // Old context-less record: retry the existing request only.
+                downloads.retry(id);
+            }
+        }
+        if (retryable.isEmpty()) return;
+        Batch batch = new Batch(all.id(), all.title(), all.subscriptionUrl(), all.siteKey(), all.lineKey(),
+                all.lineLabel(), all.qualityLabel(), all.qualityPosition(), all.builtin(), all.useParse(),
+                retryable, all.site());
+        submit(context, key, batch);
+    }
+
+    /**
+     * Registers a user's single-episode download under its real group id and line/quality, using
+     * the same store and source context as a whole-series download. This makes a later group view,
+     * pause, resume or retry see the episode without merging unrelated records by title.
+     *
+     * @return {@code true} when a group row was available to store.
+     */
+    public static boolean registerSingle(Context context, Batch batch) {
+        if (!isMain()) {
+            MAIN.post(() -> registerSingle(context, batch));
+            return false;
+        }
+        if (context == null || batch == null || batch.id().trim().isEmpty() || batch.episodes().isEmpty()) return false;
+        OfflineSeriesStore store = store(context);
+        if (store == null) return false;
+        OfflineDownloads downloads = downloads(context);
+        Map<String, Integer> states = initialStates(downloads, batch);
+        if (downloads != null) downloads.clearRemoved(ids(batch));
+        OfflineSeriesStore.Series group = series(batch, states, Map.of());
+        if (batch.episodes().get(0).sourceId().isEmpty()) store.save(group);
+        else save(store, group, batch);
+        return true;
+    }
+
+    /** Updates the bookkeeping after a registered single download was accepted or failed. */
+    public static void recordSingleResult(Context context, String groupId, String episodeId, boolean queued) {
+        OfflineSeriesStore store = store(context);
+        if (store == null || store.isRemoved(groupId, episodeId)) return;
+        update(store, groupId, episodeId,
+                queued ? OfflineSeriesStore.State.QUEUED : OfflineSeriesStore.State.FAILED,
+                queued ? null : OfflineSeriesStore.Reason.PREPARATION_FAILED);
+    }
+
+    private static boolean submit(Context context, String key, Batch batch) {
+        if (!PREPARING.add(key)) {
+            // A pause/resume can arrive while a worker is finishing. Run the newer request after
+            // the current worker so an approved episode cannot be stranded.
+            RERUN.merge(key, batch, OfflineSeriesDownloads::mergeBatches);
+            return false;
+        }
+        ACTIVE_BATCHES.put(key, batch);
         Context app = context.getApplicationContext();
         Context target = app == null ? context : app;
         Map<String, Long> removals = OfflineDownloads.captureRemovalEpochs(ids(batch));
@@ -99,14 +407,55 @@ public final class OfflineSeriesDownloads {
                 } catch (Throwable ignored) {
                     // A single batch must not stop the preparation thread for later batches.
                 } finally {
-                    PREPARING.remove(key);
+                    MAIN.post(() -> {
+                        ACTIVE_BATCHES.remove(key);
+                        PREPARING.remove(key);
+                        Batch next = RERUN.remove(key);
+                        if (next != null) {
+                            if (isPaused(store(target), key)) {
+                                PAUSED_BATCHES.merge(key, next, OfflineSeriesDownloads::mergeBatches);
+                            } else {
+                                submit(target, key, next);
+                            }
+                        }
+                    });
                 }
             });
             return true;
         } catch (RuntimeException e) {
+            ACTIVE_BATCHES.remove(key);
             PREPARING.remove(key);
             return false;
         }
+    }
+
+    @Nullable
+    private static Batch selectEpisodes(@Nullable Batch batch, List<String> ids) {
+        if (batch == null) return null;
+        Set<String> selected = new HashSet<>(ids);
+        List<Episode> episodes = new ArrayList<>();
+        for (Episode episode : batch.episodes()) {
+            if (selected.contains(episode.target().getId())) episodes.add(episode);
+        }
+        if (episodes.isEmpty()) return null;
+        return new Batch(batch.id(), batch.title(), batch.subscriptionUrl(), batch.siteKey(), batch.lineKey(),
+                batch.lineLabel(), batch.qualityLabel(), batch.qualityPosition(), batch.builtin(),
+                batch.useParse(), episodes, batch.site());
+    }
+
+    /**
+     * Merge queued rerun requests instead of overwriting them. A retry subset must not hide a
+     * pending resume, and the episode order in the current batch is kept; only new ids append.
+     */
+    private static Batch mergeBatches(Batch first, Batch second) {
+        if (first == null) return second;
+        if (second == null || !first.id().equals(second.id())) return second == null ? first : second;
+        Map<String, Episode> episodes = new LinkedHashMap<>();
+        for (Episode episode : first.episodes()) episodes.putIfAbsent(episode.target().getId(), episode);
+        for (Episode episode : second.episodes()) episodes.putIfAbsent(episode.target().getId(), episode);
+        return new Batch(second.id(), second.title(), second.subscriptionUrl(), second.siteKey(),
+                second.lineKey(), second.lineLabel(), second.qualityLabel(), second.qualityPosition(),
+                second.builtin(), second.useParse(), new ArrayList<>(episodes.values()), second.site());
     }
 
     private static void run(Context context, Batch batch, Map<String, Long> removals) {
@@ -125,20 +474,23 @@ public final class OfflineSeriesDownloads {
             // Every episode below is recorded as failed.
         }
 
-        Map<String, Integer> initial = initialStates(downloads, batch);
-        save(store, series(batch, initial, removals));
-
         if (downloads == null) {
+            if (isPaused(store, batch.id())) return;
             for (Episode episode : batch.episodes()) {
-                update(store, batch.id(), episode.target().getId(), OfflineSeriesStore.State.FAILED);
+                if (isPaused(store, batch.id())) break;
+                String id = episode.target().getId();
+                if (isRemoved(store, batch.id(), id)) continue;
+                update(store, batch.id(), id, OfflineSeriesStore.State.FAILED,
+                        OfflineSeriesStore.Reason.PREPARATION_FAILED);
             }
             return;
         }
 
-        boolean subscriptionValid = sameSubscription(batch);
         for (Episode episode : batch.episodes()) {
+            if (isPaused(store, batch.id())) break;
             String id = episode.target().getId();
             try {
+                if (isRemoved(store, batch.id(), id) || downloads.isRemoved(id)) continue;
                 if (removed(removals, id)) {
                     update(store, batch.id(), id, OfflineSeriesStore.State.PENDING);
                     continue;
@@ -164,13 +516,9 @@ public final class OfflineSeriesDownloads {
                         continue;
                     }
                 }
-                if (!subscriptionValid) {
-                    update(store, batch.id(), id, OfflineSeriesStore.State.SKIPPED, OfflineSeriesStore.Reason.SOURCE_CHANGED);
-                    continue;
-                }
-                if (!sameSubscription(batch)) {
-                    subscriptionValid = false;
-                    update(store, batch.id(), id, OfflineSeriesStore.State.SKIPPED, OfflineSeriesStore.Reason.SOURCE_CHANGED);
+                if (isPaused(store, batch.id())) break;
+                if (!onMain(() -> OfflineSeriesResolver.matchesSource(batch))) {
+                    recordResolutionIssue(store, batch.id(), id, OfflineSeriesStore.Reason.SOURCE_CHANGED);
                     continue;
                 }
 
@@ -178,23 +526,25 @@ public final class OfflineSeriesDownloads {
                 try {
                     resolution = resolve(batch, episode);
                 } catch (Exception e) {
+                    if (isPaused(store, batch.id())) break;
                     update(store, batch.id(), id, removed(removals, id)
                             ? OfflineSeriesStore.State.PENDING
-                            : OfflineSeriesStore.State.FAILED);
+                            : OfflineSeriesStore.State.FAILED,
+                            removed(removals, id) ? null : OfflineSeriesStore.Reason.RESOLUTION_FAILED);
                     continue;
                 }
                 if (removed(removals, id)) {
                     update(store, batch.id(), id, OfflineSeriesStore.State.PENDING);
                     continue;
                 }
-                if (!sameSubscription(batch)) {
-                    subscriptionValid = false;
-                    update(store, batch.id(), id, OfflineSeriesStore.State.SKIPPED, OfflineSeriesStore.Reason.SOURCE_CHANGED);
+                if (isPaused(store, batch.id())) break;
+                if (!onMain(() -> OfflineSeriesResolver.matchesSource(batch))) {
+                    recordResolutionIssue(store, batch.id(), id, OfflineSeriesStore.Reason.SOURCE_CHANGED);
                     continue;
                 }
                 VodDownloadPlan plan = resolution.plan();
                 if (plan == null || plan.getRejection() != null) {
-                    update(store, batch.id(), id, OfflineSeriesStore.State.SKIPPED, resolution.reason());
+                    recordResolutionIssue(store, batch.id(), id, resolution.reason());
                     continue;
                 }
                 if (plan.getTarget() == null || !id.equals(plan.getTarget().getId())) {
@@ -202,23 +552,35 @@ public final class OfflineSeriesDownloads {
                     continue;
                 }
 
-                Exception error = enqueue(downloads, batch, id, episode, plan, removalEpoch(removals, id));
+                Exception error = enqueue(downloads, store, batch, id, episode, plan, removalEpoch(removals, id));
                 if (removed(removals, id)) {
                     update(store, batch.id(), id, OfflineSeriesStore.State.PENDING);
                     continue;
                 }
+                if (isPaused(store, batch.id())) break;
                 if (error != null) {
-                    update(store, batch.id(), id, OfflineSeriesStore.State.FAILED);
+                    if (isPreparationCancelled(error)) {
+                        // Pause/cancel is not a source or preparation failure. Leave it retry-ready
+                        // for the queued rerun instead of showing a failure reason.
+                        update(store, batch.id(), id, OfflineSeriesStore.State.PENDING);
+                    } else {
+                        update(store, batch.id(), id, OfflineSeriesStore.State.FAILED,
+                                OfflineSeriesStore.Reason.PREPARATION_FAILED);
+                    }
                     continue;
                 }
                 int after = requestState(downloads, id);
-                update(store, batch.id(), id, after == OfflineDownloads.SERIES_REUSABLE
-                        ? OfflineSeriesStore.State.QUEUED
-                        : after == OfflineDownloads.SERIES_FAILED
-                                ? OfflineSeriesStore.State.FAILED
-                                : OfflineSeriesStore.State.PENDING);
+                if (after != OfflineDownloads.SERIES_FAILED) {
+                    update(store, batch.id(), id, after == OfflineDownloads.SERIES_REUSABLE
+                            ? OfflineSeriesStore.State.QUEUED
+                            : OfflineSeriesStore.State.PENDING);
+                }
             } catch (Exception e) {
-                update(store, batch.id(), id, OfflineSeriesStore.State.FAILED);
+                if (isPaused(store, batch.id())) break;
+                update(store, batch.id(), id, removed(removals, id)
+                        ? OfflineSeriesStore.State.PENDING
+                        : OfflineSeriesStore.State.FAILED,
+                        removed(removals, id) ? null : OfflineSeriesStore.Reason.PREPARATION_FAILED);
             }
         }
     }
@@ -227,6 +589,173 @@ public final class OfflineSeriesDownloads {
         List<String> ids = new ArrayList<>(batch.episodes().size());
         for (Episode episode : batch.episodes()) ids.add(episode.target().getId());
         return ids;
+    }
+
+    private static List<String> ids(@Nullable List<String> values) {
+        if (values == null || values.isEmpty()) return List.of();
+        LinkedHashSet<String> result = new LinkedHashSet<>();
+        for (String value : values) {
+            String id = normalize(value);
+            if (!id.isEmpty()) result.add(id);
+        }
+        return new ArrayList<>(result);
+    }
+
+    /** Current store membership of a group, read at action time rather than from the caller list. */
+    private static List<String> groupIds(@Nullable OfflineSeriesStore store, String groupId) {
+        if (store == null) return List.of();
+        OfflineSeriesStore.Series group = findGroup(store, groupId);
+        if (group == null) return List.of();
+        List<String> all = new ArrayList<>(group.episodes().size());
+        for (OfflineSeriesStore.Episode episode : group.episodes()) all.add(episode.id());
+        return all;
+    }
+
+    /** A legacy card uses its record id as the group id; keep the supplied list as a fallback. */
+    private static List<String> legacyIds(String groupId, @Nullable List<String> values) {
+        List<String> ids = ids(values);
+        if (!ids.isEmpty()) return ids;
+        return groupId == null || groupId.trim().isEmpty() ? List.of() : List.of(groupId.trim());
+    }
+
+    @Nullable
+    private static Batch storedBatch(OfflineSeriesStore store, String groupId, List<String> requested) {
+        OfflineSeriesStore.GroupSource context = store.source(groupId);
+        if (context == null || context.source() == null) return null;
+        OfflineSeriesStore.Series group = findGroup(store, groupId);
+        if (group == null) return null;
+        OfflineSeriesStore.Source source = context.source();
+        String subscription = VodConfig.getUrl();
+        if (source.subscriptionFingerprint().isEmpty()
+                || !source.subscriptionFingerprint().equals(OfflineSeriesStore.fingerprint(subscription))) {
+            return null;
+        }
+        Set<String> wanted = new HashSet<>(requested);
+        List<Episode> episodes = new ArrayList<>();
+        for (OfflineSeriesStore.Episode stored : group.episodes()) {
+            if (!wanted.isEmpty() && !wanted.contains(stored.id())) continue;
+            OfflineSeriesStore.SourceEpisode info = context.episodes().get(stored.id());
+            if (info == null || info.sourceId().isEmpty()) continue;
+            VodDownloadTarget target = VodDownloadTarget.restore(source.siteKey(), subscription,
+                    info.vodId(), info.vodName(), source.lineKey(), info.lineName(), info.episodeKey(),
+                    info.episodeName(), info.qualityKey(), info.qualityName());
+            // Only regroup an exact identity. A title match or a stale row must stay an orphan card.
+            if (target == null || !stored.id().equals(target.getId())) continue;
+            episodes.add(new Episode(target, info.sourceId(), null));
+        }
+        if (episodes.isEmpty()) return null;
+        return new Batch(groupId, group.title(), subscription, source.siteKey(), source.lineKey(),
+                source.lineLabel(), source.qualityLabel(), source.qualityPosition(), source.builtin(),
+                source.useParse(), episodes);
+    }
+
+    @Nullable
+    private static OfflineSeriesStore.Series findGroup(OfflineSeriesStore store, String groupId) {
+        try {
+            for (OfflineSeriesStore.Series group : store.list()) {
+                if (group.id().equals(groupId)) return group;
+            }
+        } catch (RuntimeException ignored) {
+            // A missing or unreadable library means there is no context to resolve again.
+        }
+        return null;
+    }
+
+    @Nullable
+    private static Episode find(Batch batch, String episodeId) {
+        for (Episode episode : batch.episodes()) {
+            if (episode.target().getId().equals(episodeId)) return episode;
+        }
+        return null;
+    }
+
+    private static OfflineSeriesStore.State episodeState(OfflineSeriesStore store, String groupId, String episodeId) {
+        OfflineSeriesStore.Series group = findGroup(store, groupId);
+        if (group == null) return OfflineSeriesStore.State.PENDING;
+        for (OfflineSeriesStore.Episode episode : group.episodes()) {
+            if (episode.id().equals(episodeId)) return episode.state();
+        }
+        return OfflineSeriesStore.State.PENDING;
+    }
+
+    private static OfflineSeriesStore.Source source(Batch batch) {
+        return new OfflineSeriesStore.Source(OfflineSeriesStore.fingerprint(batch.subscriptionUrl()),
+                batch.siteKey(), batch.lineKey(),
+                batch.lineLabel(), batch.qualityLabel(), batch.qualityPosition(), batch.builtin(),
+                batch.useParse());
+    }
+
+    private static Map<String, OfflineSeriesStore.SourceEpisode> sourceEpisodes(Batch batch) {
+        Map<String, OfflineSeriesStore.SourceEpisode> result = new HashMap<>();
+        for (Episode episode : batch.episodes()) {
+            VodDownloadTarget target = episode.target();
+            String id = target.getId();
+            if (id.isEmpty() || episode.sourceId().isEmpty()) continue;
+            result.put(id, new OfflineSeriesStore.SourceEpisode(episode.sourceId(), target.getVodId(),
+                    target.getVodName(), target.getLineName(), target.getEpisodeKey(),
+                    target.getEpisodeName(), target.getQualityKey(), target.getQualityName()));
+        }
+        return result;
+    }
+
+    private static boolean isPaused(@Nullable OfflineSeriesStore store, String groupId) {
+        if (store == null) return false;
+        try {
+            return store.isPaused(groupId);
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isRemoved(@Nullable OfflineSeriesStore store, String groupId, String episodeId) {
+        if (store == null) return false;
+        try {
+            return store.isRemoved(groupId, episodeId);
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isPreparationCancelled(@Nullable Exception error) {
+        return error instanceof IOException
+                && OfflineDownloads.PREPARE_CANCELLED.equals(error.getMessage());
+    }
+
+    @Nullable
+    private static OfflineSeriesStore store(@Nullable Context context) {
+        Context app = application(context);
+        if (app == null) return null;
+        try {
+            return new OfflineSeriesStore(app);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    @Nullable
+    private static OfflineDownloads downloads(@Nullable Context context) {
+        Context app = application(context);
+        if (app == null) return null;
+        try {
+            return onMain(() -> OfflineDownloads.get(app));
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    @Nullable
+    private static Context application(@Nullable Context context) {
+        if (context == null) return null;
+        Context app = context.getApplicationContext();
+        return app == null ? context : app;
+    }
+
+    private static boolean isMain() {
+        return Looper.myLooper() == Looper.getMainLooper();
+    }
+
+    private static String normalize(@Nullable String value) {
+        return value == null ? "" : value.trim();
     }
 
     private static boolean removed(Map<String, Long> removals, String id) {
@@ -306,16 +835,20 @@ public final class OfflineSeriesDownloads {
         }
     }
 
-    private static Exception enqueue(OfflineDownloads downloads, Batch batch, String id, Episode episode, VodDownloadPlan plan,
-                                     long removalEpoch) throws Exception {
+    private static Exception enqueue(OfflineDownloads downloads, @Nullable OfflineSeriesStore store, Batch batch,
+                                     String id, Episode episode, VodDownloadPlan plan, long removalEpoch) throws Exception {
         if (OfflineDownloads.removalChanged(id, removalEpoch)) return null;
+        if (isPaused(store, batch.id())) return null;
         CountDownLatch settled = new CountDownLatch(1);
         AtomicReference<Exception> error = new AtomicReference<>();
         ConsumerCallback callback = new ConsumerCallback(settled, error);
+        BooleanSupplier paused = () -> isPaused(store, batch.id());
         boolean started = onMain(() -> {
             if (OfflineDownloads.removalChanged(id, removalEpoch)) return false;
+            if (paused.getAsBoolean()) return false;
             if (!OfflineSeriesResolver.matchesSource(batch)) throw new IOException("Download source changed");
-            downloads.enqueueSeries(id, episode.target().getDisplayTitle(), plan.getUri(), plan.getMimeType(), plan.getHeaders(), callback, removalEpoch);
+            downloads.enqueueSeries(id, episode.target().getDisplayTitle(), plan.getUri(), plan.getMimeType(),
+                    plan.getHeaders(), callback, removalEpoch, paused);
             return true;
         });
         if (!started) return null;
@@ -333,12 +866,11 @@ public final class OfflineSeriesDownloads {
         return error.get();
     }
 
-    private static boolean sameSubscription(Batch batch) {
-        try {
-            return onMain(() -> OfflineSeriesResolver.matchesSource(batch));
-        } catch (Exception ignored) {
-            return false;
-        }
+    private static void recordResolutionIssue(@Nullable OfflineSeriesStore store, String groupId,
+                                              String id, @Nullable OfflineSeriesStore.Reason reason) {
+        boolean retryable = reason != null && reason.isRetryableResolutionIssue();
+        update(store, groupId, id, retryable ? OfflineSeriesStore.State.FAILED : OfflineSeriesStore.State.SKIPPED,
+                reason);
     }
 
     private static OfflineSeriesStore.Series series(Batch batch, Map<String, Integer> states, Map<String, Long> removals) {
@@ -356,10 +888,10 @@ public final class OfflineSeriesDownloads {
         return new OfflineSeriesStore.Series(batch.id(), batch.title(), batch.lineLabel(), batch.qualityLabel(), episodes);
     }
 
-    private static void save(@Nullable OfflineSeriesStore store, OfflineSeriesStore.Series series) {
+    private static void save(@Nullable OfflineSeriesStore store, OfflineSeriesStore.Series series, Batch batch) {
         if (store == null) return;
         try {
-            store.save(series);
+            store.save(series, source(batch), sourceEpisodes(batch));
         } catch (RuntimeException ignored) {
             // Preparation still has value even if the visible list cannot be written.
         }

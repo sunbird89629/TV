@@ -9,6 +9,7 @@ import androidx.annotation.Nullable;
 import androidx.media3.exoplayer.offline.DownloadRequest;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -25,6 +26,8 @@ final class OfflinePendingStore {
 
     private static final String PREFS = "offline_downloads_pending";
     private static final String KEY = "request:";
+    private static final String REMOVED = "removed:";
+    private static final String PAUSED = "paused:";
 
     private final SharedPreferences preferences;
 
@@ -49,6 +52,44 @@ final class OfflinePendingStore {
     void remove(@Nullable String id) {
         if (id == null) return;
         preferences.edit().remove(key(id)).commit();
+    }
+
+    /** Durable tombstone independent of whether the id ever appeared in a group. */
+    void markRemoved(@Nullable String id) {
+        if (id == null) return;
+        preferences.edit().putBoolean(removedKey(id), true).remove(key(id)).remove(pausedKey(id)).commit();
+    }
+
+    boolean isRemoved(@Nullable String id) {
+        if (id == null) return false;
+        return preferences.getBoolean(removedKey(id), false);
+    }
+
+    /** An explicit new download clears the tombstone; asynchronous restore never calls this. */
+    void clearRemoved(@Nullable String id) {
+        if (id != null && isRemoved(id)) preferences.edit().remove(removedKey(id)).commit();
+    }
+
+    void clearRemoved(Collection<String> ids) {
+        SharedPreferences.Editor changes = null;
+        for (String id : ids) {
+            if (!isRemoved(id)) continue;
+            if (changes == null) changes = preferences.edit();
+            changes.remove(removedKey(id));
+        }
+        if (changes != null) changes.commit();
+    }
+
+    /** Persist the episode decision before the Media3 index receives its stop reason. */
+    void setSinglePaused(String id, boolean paused) {
+        String key = pausedKey(id);
+        if (preferences.getBoolean(key, !paused) != paused) {
+            preferences.edit().putBoolean(key, paused).commit();
+        }
+    }
+
+    boolean isSinglePaused(String id, boolean indexPaused) {
+        return preferences.getBoolean(pausedKey(id), indexPaused);
     }
 
     List<DownloadRequest> load() {
@@ -78,5 +119,13 @@ final class OfflinePendingStore {
 
     private static String key(String id) {
         return KEY + OfflineKeys.idToken(id);
+    }
+
+    private static String removedKey(String id) {
+        return REMOVED + OfflineKeys.idToken(id);
+    }
+
+    private static String pausedKey(String id) {
+        return PAUSED + OfflineKeys.idToken(id);
     }
 }

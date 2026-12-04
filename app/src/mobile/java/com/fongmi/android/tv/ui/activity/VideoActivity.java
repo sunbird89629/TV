@@ -1085,8 +1085,10 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
             return;
         }
         VodDownloadTarget target = current.getTarget();
+        registerSingleDownload(current);
         try {
             OfflineDownloads.get(this).enqueue(target.getId(), target.getDisplayTitle(), current.getUri(), current.getMimeType(), current.getHeaders(), error -> {
+                OfflineSeriesDownloads.recordSingleResult(getApplicationContext(), target.getGroupId(), target.getId(), error == null);
                 if (isFinishing() || isDestroyed()) return;
                 if (error == null) {
                     Notify.show(R.string.offline_download_queued);
@@ -1096,6 +1098,53 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
             });
         } catch (RuntimeException e) {
             Notify.show(R.string.offline_download_failed);
+        }
+    }
+
+    /**
+     * Registers a single download under its real group, line and quality so the group view and the
+     * pause/resume/retry business layer can see it exactly like a whole-series episode. The source
+     * context stays original identity only; the resolved URL and headers remain in media3.
+     */
+    private void registerSingleDownload(VodDownloadPlan plan) {
+        VodDownloadTarget target = plan.getTarget();
+        if (target == null) return;
+        try {
+            VodPlaybackController.SeriesDownloadSnapshot snapshot = mVod.createSeriesDownloadSnapshot();
+            if (snapshot != null) {
+                for (VodPlaybackController.SeriesDownloadEpisode item : snapshot.episodes()) {
+                    if (!item.target().getId().equals(target.getId())) continue;
+                    OfflineSeriesDownloads.Batch batch = new OfflineSeriesDownloads.Batch(
+                            target.getGroupId(), snapshot.title(), snapshot.subscriptionUrl(), snapshot.siteKey(),
+                            snapshot.lineKey(), seriesLineLabel(snapshot), seriesQualityLabel(snapshot),
+                            snapshot.qualityPosition(), snapshot.builtin(), snapshot.useParse(),
+                            List.of(new OfflineSeriesDownloads.Episode(target, item.sourceId(), null)), snapshot.site());
+                    OfflineSeriesDownloads.registerSingle(getApplicationContext(), batch);
+                    return;
+                }
+            }
+            // The selection can differ from the playing episode. Register the exact group, but
+            // do not attach source details from a different line or quality.
+            String line = target.getLineName().isEmpty()
+                    ? getString(R.string.offline_download_default_line) : target.getLineName();
+            String quality = target.getQualityName().isEmpty()
+                    ? getString(R.string.offline_download_default_quality) : target.getQualityName();
+            OfflineSeriesDownloads.Batch batch = new OfflineSeriesDownloads.Batch(
+                    target.getGroupId(), target.getVodName(), VodConfig.getUrl(), target.getSiteKey(),
+                    target.getLineKey(), line, quality, parseQualityPosition(target.getQualityKey()),
+                    false, false, List.of(new OfflineSeriesDownloads.Episode(target, "", null)), null);
+            OfflineSeriesDownloads.registerSingle(getApplicationContext(), batch);
+        } catch (RuntimeException ignored) {
+            // A single download must still work if only the optional group bookkeeping fails.
+        }
+    }
+
+    private int parseQualityPosition(String value) {
+        if (value == null || value.trim().isEmpty()) return 0;
+        try {
+            return Math.max(0, Integer.parseInt(value.trim()));
+        } catch (NumberFormatException ignored) {
+            return 0;
         }
     }
 

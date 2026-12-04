@@ -8,6 +8,7 @@ import android.os.Looper;
 import androidx.annotation.Nullable;
 import androidx.media3.common.MediaItem;
 import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.datasource.cache.CacheDataSource;
 import androidx.media3.datasource.cache.NoOpCacheEvictor;
 import androidx.media3.datasource.cache.SimpleCache;
@@ -39,6 +40,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.function.BooleanSupplier;
 
 /**
  * Public entry point for mobile offline downloads.
@@ -52,12 +54,19 @@ public final class OfflineDownloads {
     /** Stop reason used by {@link #pause(String)}. */
     public static final int STOP_REASON_PAUSED = 1;
 
+    /**
+     * Stop reason used by a whole-group pause. Keeping it distinct from {@link #STOP_REASON_PAUSED}
+     * lets a group resume release only the pauses it owns; a single-episode pause is left stopped.
+     */
+    static final int STOP_REASON_SERIES_PAUSED = 2;
+
     /** Existing request state used by whole-series preparation. */
     static final int SERIES_NONE = 0;
     static final int SERIES_REUSABLE = 1;
     static final int SERIES_FAILED = 2;
     static final int SERIES_BUSY = 3;
     static final int SERIES_REMOVING = 4;
+    static final String PREPARE_CANCELLED = "Series download preparation was cancelled";
 
     private static final Object LOCK = new Object();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -95,6 +104,9 @@ public final class OfflineDownloads {
             @Override
             public void onDownloadChanged(DownloadManager downloadManager, Download download, @Nullable Exception finalException) {
                 onChanged(download);
+                if (download.state == Download.STATE_FAILED && finalException != null) {
+                    recordTransferFailure(download.request.id, finalException);
+                }
             }
 
             @Override
@@ -102,6 +114,7 @@ public final class OfflineDownloads {
                 onRemoved(download);
             }
         });
+        restoreStopReasons();
         restorePending();
     }
 
@@ -139,6 +152,7 @@ public final class OfflineDownloads {
             safeCallback.accept(new IllegalArgumentException("Missing download id"));
             return;
         }
+        pendingStore.clearRemoved(id);
         try {
             String resolvedMime = OfflineMedia.resolveMime(uri, mimeType);
             Map<String, String> safeHeaders = OfflineRequestData.sanitize(headers);
@@ -201,17 +215,29 @@ public final class OfflineDownloads {
      */
     void enqueueSeries(String id, String title, Uri uri, @Nullable String mimeType, Map<String, String> headers,
                        Consumer<Exception> callback, long removalEpoch) {
+        enqueueSeries(id, title, uri, mimeType, headers, callback, removalEpoch, () -> false);
+    }
+
+    /**
+     * Variant with an extra main-thread cancellation check. The check runs before starting the
+     * asynchronous prepare and again immediately before the request is handed to the manager, so a
+     * pause that arrives while the helper is preparing cannot still enqueue the episode.
+     */
+    void enqueueSeries(String id, String title, Uri uri, @Nullable String mimeType, Map<String, String> headers,
+                       Consumer<Exception> callback, long removalEpoch, BooleanSupplier cancelled) {
         Consumer<Exception> safeCallback = callback == null ? ignored -> { } : callback;
         Consumer<Exception> report = once(safeCallback);
+        BooleanSupplier stop = cancelled == null ? () -> false : cancelled;
         if (!isMainThread()) {
-            MAIN.post(() -> enqueueSeries(id, title, uri, mimeType, headers, report, removalEpoch));
+            MAIN.post(() -> enqueueSeries(id, title, uri, mimeType, headers, report, removalEpoch, stop));
             return;
         }
         if (id == null || id.trim().isEmpty()) {
             report.accept(new IllegalArgumentException("Missing download id"));
             return;
         }
-        if (removalChanged(id, removalEpoch)) {
+        pendingStore.clearRemoved(id);
+        if (removalChanged(id, removalEpoch) || stop.getAsBoolean()) {
             report.accept(null);
             return;
         }
@@ -246,7 +272,7 @@ public final class OfflineDownloads {
                         return;
                     }
                     forgetSeriesHelper(id, prepared);
-                    if (removalChanged(id, removalEpoch) || deferToOther(id)) {
+                    if (removalChanged(id, removalEpoch) || stop.getAsBoolean() || deferToOther(id)) {
                         releaseHelper(prepared);
                         report.accept(null);
                         return;
@@ -256,11 +282,11 @@ public final class OfflineDownloads {
                         DownloadRequest built = prepared.getDownloadRequest(id, data);
                         DownloadRequest request = OfflineMedia.buildRequest(id, uri, resolvedMime, built, data);
                         OfflineMedia.validateRequest(request, resolvedMime);
-                        if (removalChanged(id, removalEpoch) || deferToOther(id)) {
+                        if (removalChanged(id, removalEpoch) || stop.getAsBoolean() || deferToOther(id)) {
                             report.accept(null);
                             return;
                         }
-                        enqueuePrepared(request, report, true);
+                        enqueuePrepared(request, report, true, stop);
                     } catch (Exception e) {
                         report.accept(asException(e));
                     } finally {
@@ -316,6 +342,16 @@ public final class OfflineDownloads {
         return epochs;
     }
 
+    /** Explicit approval only: the next asynchronous restore must not clear this tombstone. */
+    void clearRemoved(Collection<String> ids) {
+        if (ids == null || ids.isEmpty()) return;
+        pendingStore.clearRemoved(ids);
+    }
+
+    boolean isRemoved(@Nullable String id) {
+        return id != null && pendingStore.isRemoved(id);
+    }
+
     static boolean removalChanged(@Nullable String id, long baseline) {
         return id != null && RemovalEpoch.current(id) != baseline;
     }
@@ -365,6 +401,44 @@ public final class OfflineDownloads {
         releaseSeriesHelper(id, true);
     }
 
+    /** Pauses a whole-group episode. A single-episode pause keeps its own stop reason. */
+    void pauseSeries(@Nullable String id) {
+        if (!isMainThread()) {
+            MAIN.post(() -> pauseSeries(id));
+            return;
+        }
+        if (id == null) return;
+        Download existing = find(id);
+        if (existing != null && existing.state == Download.STATE_COMPLETED) return;
+        if (!singlePaused(id, existing)) manager.setStopReason(id, STOP_REASON_SERIES_PAUSED);
+    }
+
+    /** Clears the group stop reason without releasing a single-episode pause. */
+    void resumeSeries(@Nullable String id) {
+        checkMainThread();
+        if (id == null) return;
+        Download existing = find(id);
+        if (existing != null && existing.state == Download.STATE_COMPLETED) return;
+        if (singlePaused(id, existing)) return;
+        // The pause command can still be in the manager's queue. Clear it in the same queue
+        // even when the index has not reported the new stop reason yet.
+        manager.setStopReason(id, Download.STOP_REASON_NONE);
+    }
+
+    void startResumedSeries() {
+        manager.resumeDownloads();
+        startService();
+    }
+
+    /** Read-only record lookup for the download business layer. Must run on the main thread. */
+    @Nullable
+    Download download(@Nullable String id) {
+        if (!isMainThread()) {
+            throw new IllegalStateException("OfflineDownloads.download must be called on the main thread");
+        }
+        return id == null ? null : find(id);
+    }
+
     /** Pauses one download without affecting other tasks. */
     public void pause(String id) {
         if (!isMainThread()) {
@@ -372,6 +446,8 @@ public final class OfflineDownloads {
             return;
         }
         if (id == null) return;
+        if (groupPaused(id)) return;
+        pendingStore.setSinglePaused(id, true);
         manager.setStopReason(id, STOP_REASON_PAUSED);
     }
 
@@ -382,6 +458,8 @@ public final class OfflineDownloads {
             return;
         }
         if (id == null) return;
+        if (groupPaused(id)) return;
+        pendingStore.setSinglePaused(id, false);
         manager.setStopReason(id, Download.STOP_REASON_NONE);
         manager.resumeDownloads();
         startService();
@@ -399,6 +477,17 @@ public final class OfflineDownloads {
         if (existing.state == Download.STATE_FAILED) add(existing.request, null);
     }
 
+    /** Retries an existing failed record without changing or replacing its request. */
+    void retry(String id) {
+        if (!isMainThread()) {
+            MAIN.post(() -> retry(id));
+            return;
+        }
+        Download existing = find(id);
+        if (existing == null || pending.containsKey(id) || existing.state != Download.STATE_FAILED) return;
+        add(existing.request, null);
+    }
+
     /** Removes a download and every cache entry under its id prefix. */
     public void remove(String id) {
         if (!isMainThread()) {
@@ -406,6 +495,14 @@ public final class OfflineDownloads {
             return;
         }
         if (id == null) return;
+        try {
+            pendingStore.markRemoved(id);
+            // Keep a durable tombstone so a later whole-group resume cannot restore a deleted
+            // episode from stale PENDING bookkeeping written before the process restarted.
+            new OfflineSeriesStore(context).markRemoved(id);
+        } catch (RuntimeException ignored) {
+            // Deleting the media3 record must not depend on the optional grouping index.
+        }
         RemovalEpoch.bump(id);
         Token.cancel(id);
         BatchToken.cancel(id);
@@ -413,7 +510,6 @@ public final class OfflineDownloads {
         clearing.remove(id);
         Pending inFlight = pending.remove(id);
         notifyPending(inFlight, null);
-        pendingStore.remove(id);
         try {
             Download existing = downloadIndex.getDownload(id);
             if (existing != null) manager.removeDownload(id);
@@ -444,10 +540,19 @@ public final class OfflineDownloads {
     }
 
     private void enqueuePrepared(DownloadRequest request, Consumer<Exception> callback) {
-        enqueuePrepared(request, callback, false);
+        enqueuePrepared(request, callback, false, () -> false);
     }
 
     private void enqueuePrepared(DownloadRequest request, Consumer<Exception> callback, boolean series) {
+        enqueuePrepared(request, callback, series, () -> false);
+    }
+
+    private void enqueuePrepared(DownloadRequest request, Consumer<Exception> callback, boolean series, BooleanSupplier cancelled) {
+        BooleanSupplier stop = cancelled == null ? () -> false : cancelled;
+        if (stop.getAsBoolean()) {
+            callback.accept(null);
+            return;
+        }
         Download existing;
         try {
             existing = downloadIndex.getDownload(request.id);
@@ -520,14 +625,17 @@ public final class OfflineDownloads {
     }
 
     private void add(DownloadRequest request, @Nullable Consumer<Exception> callback) {
+        if (removedDownload(request.id)) {
+            pendingStore.remove(request.id);
+            if (callback != null) callback.accept(null);
+            return;
+        }
         Pending next = new Pending(request, callback);
         Pending previous = pending.put(request.id, next);
         notifyPending(previous, null);
         pendingStore.put(request);
         try {
-            manager.addDownload(request);
-            manager.resumeDownloads();
-            startService();
+            addDownload(request);
             notifyPending(next, null);
         } catch (RuntimeException e) {
             if (pending.remove(request.id, next)) {
@@ -575,12 +683,17 @@ public final class OfflineDownloads {
             clearing.remove(waiting.request.id);
             return;
         }
+        if (removedDownload(current.request.id)) {
+            pending.remove(current.request.id, current);
+            clearing.remove(current.request.id);
+            pendingStore.remove(current.request.id);
+            notifyPending(current, null);
+            return;
+        }
         try {
             // The prefix has been swept. Add the latest desired request, even if a newer enqueue
             // superseded the one that triggered this removal.
-            manager.addDownload(current.request);
-            manager.resumeDownloads();
-            startService();
+            addDownload(current.request);
             notifyPending(current, null);
         } catch (RuntimeException e) {
             if (pending.remove(current.request.id, current)) {
@@ -608,6 +721,20 @@ public final class OfflineDownloads {
         clearPending(download);
     }
 
+    private void recordTransferFailure(String id, Exception failure) {
+        OfflineSeriesStore.Reason reason = OfflineSeriesStore.Reason.TRANSFER_FAILED;
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (!(cause instanceof HttpDataSource.InvalidResponseCodeException response)) continue;
+            reason = switch (response.responseCode) {
+                case 401, 403 -> OfflineSeriesStore.Reason.MEDIA_ACCESS_DENIED;
+                case 404, 410 -> OfflineSeriesStore.Reason.MEDIA_NOT_FOUND;
+                default -> OfflineSeriesStore.Reason.MEDIA_SERVER_ERROR;
+            };
+            break;
+        }
+        new OfflineSeriesStore(context).recordTransferFailure(id, reason);
+    }
+
     private void clearPending(Download download) {
         if (download == null) return;
         int state = download.state;
@@ -620,11 +747,40 @@ public final class OfflineDownloads {
         }
     }
 
+    private void restoreStopReasons() {
+        // The store can commit a pause, resume or delete just before the process stops. Apply
+        // that decision to the existing index before any journal replay or service can resume it.
+        try (DownloadCursor cursor = downloadIndex.getDownloads()) {
+            while (cursor.moveToNext()) {
+                Download record = cursor.getDownload();
+                String id = record.request.id;
+                if (removedDownload(id)) {
+                    manager.removeDownload(id);
+                    restoredPending = true;
+                } else if (record.state != Download.STATE_COMPLETED) {
+                    int reason = stopReason(id, record);
+                    if (reason != record.stopReason) {
+                        manager.setStopReason(id, reason);
+                        if (reason == Download.STOP_REASON_NONE) restoredPending = true;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // An unavailable index must not prevent the manager from opening.
+        }
+    }
+
     private void restorePending() {
         List<DownloadRequest> requests = pendingStore.load();
         for (DownloadRequest request : requests) {
             try {
                 Download existing = downloadIndex.getDownload(request.id);
+                // A delete tombstone wins over an interrupted journal entry after a restart.
+                if (removedDownload(request.id)) {
+                    pendingStore.remove(request.id);
+                    if (existing != null) manager.removeDownload(request.id);
+                    continue;
+                }
                 if (existing == null) {
                     Pending restored = new Pending(request, null);
                     pending.put(request.id, restored);
@@ -643,7 +799,7 @@ public final class OfflineDownloads {
                     if (existing.state == Download.STATE_FAILED || existing.state == Download.STATE_STOPPED) {
                         // The interrupted operation had reached the index but not yet re-queued it.
                         pending.put(request.id, new Pending(request, null));
-                        manager.addDownload(request);
+                        addDownload(request);
                         restoredPending = true;
                     } else {
                         // The interrupted operation had already reached the index.
@@ -700,6 +856,45 @@ public final class OfflineDownloads {
         }
     }
 
+    /**
+     * Every add path goes through here. The current durable state decides the stop reason at the
+     * moment media3 receives the request, so a pause that raced an asynchronous replace, journal
+     * restore or retry cannot start the download. A single-episode pause is preserved unless it was
+     * explicitly resumed.
+     */
+    private void addDownload(DownloadRequest request) {
+        manager.addDownload(request, stopReason(request.id, find(request.id)));
+        manager.resumeDownloads();
+        startService();
+    }
+
+    private int stopReason(String id, @Nullable Download existing) {
+        if (singlePaused(id, existing)) return STOP_REASON_PAUSED;
+        if (groupPaused(id)) return STOP_REASON_SERIES_PAUSED;
+        return Download.STOP_REASON_NONE;
+    }
+
+    private boolean singlePaused(String id, @Nullable Download existing) {
+        return pendingStore.isSinglePaused(id, existing != null && existing.stopReason == STOP_REASON_PAUSED);
+    }
+
+    private boolean groupPaused(String id) {
+        try {
+            return new OfflineSeriesStore(context).isPausedEpisode(id);
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private boolean removedDownload(String id) {
+        if (pendingStore.isRemoved(id)) return true;
+        try {
+            return new OfflineSeriesStore(context).isRemoved(id);
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
     private static boolean sameSource(DownloadRequest first, DownloadRequest second) {
         if (first == null || second == null) return false;
         if (!first.id.equals(second.id) || !first.uri.equals(second.uri)) return false;
@@ -733,7 +928,7 @@ public final class OfflineDownloads {
         SeriesPrepare prepare = id == null ? null : SERIES_HELPERS.remove(id);
         if (prepare == null) return;
         releaseHelper(prepare.helper());
-        if (cancelled) prepare.callback().accept(new IOException("Series download preparation was cancelled"));
+        if (cancelled) prepare.callback().accept(new IOException(PREPARE_CANCELLED));
     }
 
     private static void releaseHelper(@Nullable DownloadHelper helper) {

@@ -19,4 +19,5 @@
     <string name="downloads_confirm_remove">Delete the downloaded data for “%1$s”?</string>
     <string name="downloads_play_error">Cannot play this download</string>
     <string name="downloads_back">Back</string>
+    <string name="downloads_size_progress">%1$s / %2$s</string>
 </resources>
