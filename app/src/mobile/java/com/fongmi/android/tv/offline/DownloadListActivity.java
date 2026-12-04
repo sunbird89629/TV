@@ -871,7 +871,7 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
                 foreground = MaterialColors.getColor(container, com.google.android.material.R.attr.colorOnSurfaceVariant);
             }
             case CHIP_FILTER -> {
-                background = MaterialColors.getColor(container, com.google.android.material.R.attr.colorError);
+                background = MaterialColors.getColor(container, androidx.appcompat.R.attr.colorError);
                 foreground = MaterialColors.getColor(container, com.google.android.material.R.attr.colorOnError);
             }
             default -> {
@@ -995,10 +995,11 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
     }
 
     private View bindEpisode(View row, EpisodeRow item) {
+        GroupRow group = item.group();
         OfflineSeriesStore.Episode episode = item.episode();
         Download record = recordFor(episode.id());
-        return bindEpisodeCard(row, item.group().id(), episodeTitle(item.group(), episode), episode, record,
-                item.group().stats().groupPaused, item.group().stats().preparing, false);
+        return bindEpisodeCard(row, group.series().id(), episodeTitle(group.series(), episode), episode, record,
+                group.stats().groupPaused, group.stats().preparing, false);
     }
 
     private View bindRecord(View row, RecordRow item) {
