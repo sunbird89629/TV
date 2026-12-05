@@ -11,8 +11,10 @@ import androidx.media3.exoplayer.offline.DownloadRequest;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Small durable journal for refresh operations.
@@ -57,7 +59,20 @@ final class OfflinePendingStore {
     /** Durable tombstone independent of whether the id ever appeared in a group. */
     void markRemoved(@Nullable String id) {
         if (id == null) return;
-        preferences.edit().putBoolean(removedKey(id), true).remove(key(id)).remove(pausedKey(id)).commit();
+        markRemovedAll(Collections.singletonList(id));
+    }
+
+    /** Persists every tombstone with one synchronous commit instead of one commit per id. */
+    void markRemovedAll(@Nullable Collection<String> ids) {
+        if (ids == null || ids.isEmpty()) return;
+        SharedPreferences.Editor changes = null;
+        Set<String> seen = new HashSet<>();
+        for (String id : ids) {
+            if (id == null || !seen.add(id)) continue;
+            if (changes == null) changes = preferences.edit();
+            changes.putBoolean(removedKey(id), true).remove(key(id)).remove(pausedKey(id));
+        }
+        if (changes != null) changes.commit();
     }
 
     boolean isRemoved(@Nullable String id) {

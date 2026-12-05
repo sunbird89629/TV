@@ -13,6 +13,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -361,13 +362,25 @@ public final class OfflineSeriesStore {
     boolean markRemoved(@Nullable String episodeId) {
         String id = normalize(episodeId);
         if (id.isEmpty()) return false;
+        return markRemovedAll(Collections.singletonList(id));
+    }
+
+    /** Persists every matching tombstone with one read/decode/persist instead of one per id. */
+    boolean markRemovedAll(@Nullable Collection<String> episodeIds) {
+        if (episodeIds == null || episodeIds.isEmpty()) return false;
+        Set<String> ids = new LinkedHashSet<>();
+        for (String episodeId : episodeIds) {
+            String id = normalize(episodeId);
+            if (!id.isEmpty()) ids.add(id);
+        }
+        if (ids.isEmpty()) return false;
         boolean changed = false;
         synchronized (LOCK) {
             String before = read();
             Library library = decode(before);
             for (StoredSeries series : library.series) {
                 for (StoredEpisode episode : series.episodes) {
-                    if (episode.id.equals(id) && !episode.removed) {
+                    if (ids.contains(episode.id) && !episode.removed) {
                         episode.removed = true;
                         changed = true;
                     }

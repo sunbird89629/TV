@@ -16,7 +16,10 @@
     <string name="downloads_action_resume">继续</string>
     <string name="downloads_action_retry">重试</string>
     <string name="downloads_action_remove">删除</string>
+    <string name="downloads_action_remove_group">全部删除</string>
     <string name="downloads_confirm_remove">删除「%1$s」的下载数据？</string>
+    <string name="downloads_confirm_remove_store_entry">从下载列表中移除「%1$s」？已下载的数据也会一并删除。</string>
+    <string name="downloads_confirm_remove_group">删除「%2$s」的全部 %1$d 集？已下载的文件和缓存也会一并删除。</string>
     <string name="downloads_play_error">无法播放这条下载</string>
     <string name="downloads_back">返回</string>
     <string name="downloads_size_progress">%1$s / %2$s</string>

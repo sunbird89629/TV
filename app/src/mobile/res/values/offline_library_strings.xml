@@ -16,7 +16,10 @@
     <string name="downloads_action_resume">Resume</string>
     <string name="downloads_action_retry">Retry</string>
     <string name="downloads_action_remove">Delete</string>
+    <string name="downloads_action_remove_group">Delete all</string>
     <string name="downloads_confirm_remove">Delete the downloaded data for “%1$s”?</string>
+    <string name="downloads_confirm_remove_store_entry">Remove “%1$s” from Downloads? Any downloaded data will also be deleted.</string>
+    <string name="downloads_confirm_remove_group">Delete all %1$d episode(s) in “%2$s”? Their downloaded files and cache will also be deleted.</string>
     <string name="downloads_play_error">Cannot play this download</string>
     <string name="downloads_back">Back</string>
     <string name="downloads_size_progress">%1$s / %2$s</string>

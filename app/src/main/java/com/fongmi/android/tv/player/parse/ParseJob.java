@@ -12,12 +12,7 @@ import com.fongmi.android.tv.impl.ParseCallback;
 import com.fongmi.android.tv.ui.custom.ParseWebView;
 import com.fongmi.android.tv.utils.UrlUtil;
 import com.fongmi.android.tv.utils.WebViewUtil;
-import com.github.catvod.net.OkHttp;
-import com.github.catvod.utils.Json;
 import com.github.catvod.utils.Task;
-import com.google.common.net.HttpHeaders;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -70,18 +65,14 @@ public class ParseJob implements ParseCallback {
     }
 
     private void setParse(Result result, boolean useParse) {
-        if (useParse) parse = VodConfig.get().getParse();
-        if (result.getPlayUrl().startsWith("json:")) parse = Parse.get(1, result.getPlayUrl().substring(5));
-        if (result.getPlayUrl().startsWith("parse:")) parse = VodConfig.get().getParse(result.getPlayUrl().substring(6));
-        if (parse == null || parse.isEmpty()) parse = Parse.get(0, result.getPlayUrl());
+        parse = ParseRoute.select(result, useParse);
         parseHeaders = resolveHeaders(parse, result);
         String click = VodConfig.get().getSite(result.getKey()).getClick();
         parseClick = TextUtils.isEmpty(click) ? result.getClick() : click;
     }
 
     static Map<String, String> resolveHeaders(Parse parse, Result result) {
-        Map<String, String> configured = parse.getHeader();
-        return new HashMap<>(configured.isEmpty() ? result.getHeader() : configured);
+        return ParseRoute.resolveHeaders(parse, result);
     }
 
     private void execute(Result result) {
@@ -112,7 +103,7 @@ public class ParseJob implements ParseCallback {
 
     private void jsonParse(Parse item, String webUrl, boolean fatal) throws Exception {
         Map<String, String> headers = getHeaders(item);
-        Call call = OkHttp.newCall(item.getUrl() + webUrl, headers);
+        Call call = TypeOneParse.newCall(item, webUrl, headers);
         calls.add(call);
         try {
             if (done.get()) return;
@@ -127,11 +118,8 @@ public class ParseJob implements ParseCallback {
     }
 
     private void readJsonResult(Response response, Map<String, String> headers, Parse item, boolean fatal) throws IOException {
-        JsonObject object = Json.parse(response.body().string()).getAsJsonObject();
-        String url = Json.safeString(object, "url");
-        JsonObject data = object.getAsJsonObject("data");
-        if (url.isEmpty()) url = Json.safeString(data, "url");
-        checkResult(getHeader(object, headers), url, item.getName(), fatal);
+        TypeOneParse.Resolved resolved = TypeOneParse.readJson(response.body().string(), headers);
+        checkResult(resolved == null ? headers : resolved.headers(), resolved == null ? "" : resolved.url(), item.getName(), fatal);
     }
 
     private void jsonExtend(String webUrl) throws Throwable {
@@ -210,15 +198,6 @@ public class ParseJob implements ParseCallback {
 
     private Map<String, String> getHeaders(Parse item) {
         return item == parse ? parseHeaders : new HashMap<>(item.getHeader());
-    }
-
-    private Map<String, String> getHeader(JsonObject object, Map<String, String> fallback) {
-        Map<String, String> headers = new HashMap<>();
-        for (Map.Entry<String, JsonElement> entry : object.entrySet()) {
-            String name = entry.getKey();
-            if (!entry.getValue().isJsonNull() && (name.equalsIgnoreCase(HttpHeaders.USER_AGENT) || name.equalsIgnoreCase(HttpHeaders.REFERER) || name.equalsIgnoreCase(HttpHeaders.COOKIE) || name.equalsIgnoreCase("ua"))) headers.put(UrlUtil.fixHeader(name), entry.getValue().getAsString());
-        }
-        return headers.isEmpty() ? fallback : headers;
     }
 
     @Override

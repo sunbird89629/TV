@@ -176,6 +176,23 @@
                     android:visibility="gone"
                     tools:text="Pause" />
 
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/series_delete"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:minWidth="0dp"
+                    android:minHeight="36dp"
+                    android:paddingStart="10dp"
+                    android:paddingTop="4dp"
+                    android:paddingEnd="10dp"
+                    android:paddingBottom="4dp"
+                    android:text="@string/downloads_action_remove_group"
+                    android:textColor="?attr/colorError"
+                    android:textSize="13sp" />
+
             </LinearLayout>
 
         </LinearLayout>

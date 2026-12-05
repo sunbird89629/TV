@@ -24,6 +24,7 @@ import androidx.media3.exoplayer.offline.DownloadService;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -495,14 +496,50 @@ public final class OfflineDownloads {
             return;
         }
         if (id == null) return;
+        removeAll(Collections.singletonList(id));
+    }
+
+    /**
+     * Removes several downloads with one tombstone write per store. The tombstone batch is
+     * persisted before any cancellation, then every unique id keeps the single-delete order:
+     * removal epoch, prepare tokens/helpers, pending callback, then the media3 record or cache
+     * sweep. Ids are exact: the same id is the same download and is cleaned up once.
+     */
+    void removeAll(@Nullable Collection<String> ids) {
+        if (!isMainThread()) {
+            List<String> copy = ids == null ? null : new ArrayList<>(ids);
+            MAIN.post(() -> removeAll(copy));
+            return;
+        }
+        List<String> unique = uniqueIds(ids);
+        if (unique.isEmpty()) return;
+        markRemoved(unique);
+        for (String id : unique) removeNow(id);
+    }
+
+    private static List<String> uniqueIds(@Nullable Collection<String> ids) {
+        if (ids == null || ids.isEmpty()) return Collections.emptyList();
+        List<String> unique = new ArrayList<>(ids.size());
+        Set<String> seen = new HashSet<>();
+        for (String id : ids) {
+            if (id == null || !seen.add(id)) continue;
+            unique.add(id);
+        }
+        return unique;
+    }
+
+    private void markRemoved(Collection<String> ids) {
         try {
-            pendingStore.markRemoved(id);
+            pendingStore.markRemovedAll(ids);
             // Keep a durable tombstone so a later whole-group resume cannot restore a deleted
             // episode from stale PENDING bookkeeping written before the process restarted.
-            new OfflineSeriesStore(context).markRemoved(id);
+            new OfflineSeriesStore(context).markRemovedAll(ids);
         } catch (RuntimeException ignored) {
             // Deleting the media3 record must not depend on the optional grouping index.
         }
+    }
+
+    private void removeNow(String id) {
         RemovalEpoch.bump(id);
         Token.cancel(id);
         BatchToken.cancel(id);

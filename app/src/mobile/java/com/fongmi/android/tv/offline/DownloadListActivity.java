@@ -602,6 +602,97 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
                 .show();
     }
 
+    /** Store-only rows may still have data or gain it while the dialog is open, so do not deny it. */
+    private void confirmStoreOnlyDelete(String groupId, String id, CharSequence title) {
+        if (downloads == null) return;
+        new MaterialAlertDialogBuilder(this)
+                .setMessage(getString(R.string.downloads_confirm_remove_store_entry, title))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.downloads_action_remove, (dialog, which) -> {
+                    if (downloads == null) return;
+                    // The row may be stale. Only delete an id this group still owns; a changed
+                    // group or a tombstoned entry must not remove some other card's episode.
+                    if (!groupContains(groupId, id)) {
+                        renderRows();
+                        return;
+                    }
+                    downloads.remove(id);
+                    // A store-only id has no media3 record, so no manager callback will repaint it.
+                    renderRows();
+                })
+                .show();
+    }
+
+    private boolean groupContains(String groupId, String episodeId) {
+        if (series == null || groupId == null || episodeId == null) return false;
+        try {
+            for (OfflineSeriesStore.Series current : series.list()) {
+                if (!groupId.equals(current.id())) continue;
+                for (OfflineSeriesStore.Episode episode : current.episodes()) {
+                    if (episodeId.equals(episode.id())) return !removed(groupId, episodeId);
+                }
+                return false;
+            }
+        } catch (RuntimeException ignored) {
+            // No readable ownership proof means no deletion.
+        }
+        return false;
+    }
+
+    private void confirmDeleteGroup(GroupRow row) {
+        if (downloads == null) return;
+        List<String> ids = groupDeleteIds(row.series().id());
+        if (ids.isEmpty()) return;
+        new MaterialAlertDialogBuilder(this)
+                .setMessage(getString(R.string.downloads_confirm_remove_group, ids.size(),
+                        groupConfirmName(row.series())))
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.downloads_action_remove_group,
+                        (dialog, which) -> deleteGroup(row.series().id(), ids))
+                .show();
+    }
+
+    private CharSequence groupConfirmName(OfflineSeriesStore.Series group) {
+        String title = displayTitle(group);
+        String labels = labels(group);
+        return labels.isEmpty() ? title : getString(R.string.downloads_progress, title, labels);
+    }
+
+    /**
+     * Deletes only what the confirmation counted and still belongs to this exact group. Episodes
+     * appended after the dialog opened are intentionally not included.
+     */
+    private void deleteGroup(String groupId, List<String> confirmedIds) {
+        if (downloads == null) return;
+        Set<String> confirmed = new HashSet<>(confirmedIds);
+        List<String> current = groupDeleteIds(groupId);
+        current.retainAll(confirmed);
+        if (!current.isEmpty()) downloads.removeAll(current);
+        renderRows();
+    }
+
+    /**
+     * Current, non-tombstoned members of one group. Looking the group up by its id keeps a bulk
+     * delete inside that group instead of sweeping ids from a stale card or another card.
+     */
+    private List<String> groupDeleteIds(String groupId) {
+        List<String> ids = new ArrayList<>();
+        if (series == null || groupId == null) return ids;
+        try {
+            for (OfflineSeriesStore.Series current : series.list()) {
+                if (!groupId.equals(current.id())) continue;
+                for (OfflineSeriesStore.Episode episode : current.episodes()) {
+                    if (!removed(groupId, episode.id())) ids.add(episode.id());
+                }
+                break;
+            }
+        } catch (RuntimeException ignored) {
+            // Without a readable group index there is no safe ownership proof for a bulk delete.
+            ids.clear();
+        }
+        return ids;
+    }
+
     private Download recordFor(String id) {
         if (id == null) return null;
         Download snapshot = recordsById.get(id);
@@ -911,6 +1002,7 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
         MaterialButton pauseButton = row.findViewById(R.id.series_action);
         MaterialButton retryButton = row.findViewById(R.id.series_retry);
         MaterialButton restoreButton = row.findViewById(R.id.series_restore);
+        MaterialButton deleteButton = row.findViewById(R.id.series_delete);
 
         title.setText(displayTitle(group));
         String labels = labels(group);
@@ -940,9 +1032,15 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
         boolean restoreVisible = stats.restorable > 0 && !stats.groupPaused && !stats.preparing;
         bindActionButton(restoreButton, restoreVisible ? R.string.series_ready_retry : 0,
                 restoreVisible ? view -> onGroupRestore(item) : null);
+        // A group made only of skipped or failed store entries has no pause/retry button, so its
+        // delete action must not depend on the other actions being visible.
+        boolean deleteVisible = downloads != null && stats.total > 0;
+        bindActionButton(deleteButton, deleteVisible ? R.string.downloads_action_remove_group : 0,
+                deleteVisible ? view -> confirmDeleteGroup(item) : null);
         actions.setVisibility(pauseButton.getVisibility() == View.VISIBLE
                 || retryButton.getVisibility() == View.VISIBLE
-                || restoreButton.getVisibility() == View.VISIBLE ? View.VISIBLE : View.GONE);
+                || restoreButton.getVisibility() == View.VISIBLE
+                || deleteButton.getVisibility() == View.VISIBLE ? View.VISIBLE : View.GONE);
         return row;
     }
 
@@ -1045,13 +1143,22 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
             actionButton.setOnClickListener(view -> onEpisodeAction(action, groupId, episodeId));
         }
 
-        boolean deletable = record != null
-                && record.state != Download.STATE_REMOVING && record.state != Download.STATE_RESTARTING;
+        boolean deletable = downloads != null && (record == null
+                ? episode != null
+                : record.state != Download.STATE_REMOVING && record.state != Download.STATE_RESTARTING);
         if (deletable) {
-            String id = record.request.id;
-            CharSequence deleteTitle = downloads == null ? id : downloads.title(record.request);
             deleteButton.setVisibility(View.VISIBLE);
-            deleteButton.setOnClickListener(view -> confirmDelete(id, deleteTitle));
+            if (record != null) {
+                String id = record.request.id;
+                CharSequence deleteTitle = downloads.title(record.request);
+                deleteButton.setOnClickListener(view -> confirmDelete(id, deleteTitle));
+            } else {
+                // Skipped, failed, queued or approved-but-not-enqueued: remove the store entry
+                // and its tombstone even when media3 never held a record or cache for it.
+                String id = episode.id();
+                CharSequence deleteTitle = title;
+                deleteButton.setOnClickListener(view -> confirmStoreOnlyDelete(groupId, id, deleteTitle));
+            }
         } else {
             deleteButton.setVisibility(View.GONE);
             deleteButton.setOnClickListener(null);
