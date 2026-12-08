@@ -1,4 +1,4 @@
-package com.fongmi.android.tv.offline;
+package com.fongmi.download;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -100,19 +100,19 @@ public final class OfflineSeriesStore {
         LINE_CHANGED,
         /** The approved quality position no longer exists or now carries a different label. */
         QUALITY_MISMATCH,
-        /** {@link com.fongmi.android.tv.playback.vod.VodDownloadPlan.Rejection#UNAVAILABLE}. */
+        /** {@link com.fongmi.download.DownloadRejection#UNAVAILABLE}. */
         PLAN_UNAVAILABLE,
-        /** {@link com.fongmi.android.tv.playback.vod.VodDownloadPlan.Rejection#NOT_RESOLVED}. */
+        /** {@link com.fongmi.download.DownloadRejection#NOT_RESOLVED}. */
         PLAN_NOT_RESOLVED,
-        /** {@link com.fongmi.android.tv.playback.vod.VodDownloadPlan.Rejection#LIVE}. */
+        /** {@link com.fongmi.download.DownloadRejection#LIVE}. */
         PLAN_LIVE,
-        /** {@link com.fongmi.android.tv.playback.vod.VodDownloadPlan.Rejection#DRM}. */
+        /** {@link com.fongmi.download.DownloadRejection#DRM}. */
         PLAN_DRM,
-        /** {@link com.fongmi.android.tv.playback.vod.VodDownloadPlan.Rejection#UNSUPPORTED_SOURCE}. */
+        /** {@link com.fongmi.download.DownloadRejection#UNSUPPORTED_SOURCE}. */
         PLAN_UNSUPPORTED_SOURCE,
-        /** {@link com.fongmi.android.tv.playback.vod.VodDownloadPlan.Rejection#UNSUPPORTED_MULTIPLE}. */
+        /** {@link com.fongmi.download.DownloadRejection#UNSUPPORTED_MULTIPLE}. */
         PLAN_UNSUPPORTED_MULTIPLE,
-        /** {@link com.fongmi.android.tv.playback.vod.VodDownloadPlan.Rejection#UNSUPPORTED_FORMAT}. */
+        /** {@link com.fongmi.download.DownloadRejection#UNSUPPORTED_FORMAT}. */
         PLAN_UNSUPPORTED_FORMAT,
         /** The resolved plan no longer belongs to the approved episode identity. */
         TARGET_CHANGED,

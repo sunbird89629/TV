@@ -1,4 +1,4 @@
-package com.fongmi.android.tv.offline;
+package com.fongmi.download;
 
 import android.app.Notification;
 import android.app.PendingIntent;
@@ -12,7 +12,6 @@ import androidx.media3.exoplayer.offline.DownloadService;
 import androidx.media3.exoplayer.scheduler.PlatformScheduler;
 import androidx.media3.exoplayer.scheduler.Scheduler;
 
-import com.fongmi.android.tv.R;
 
 import java.util.List;
 
@@ -55,7 +54,7 @@ public class OfflineDownloadService extends DownloadService {
     protected Notification getForegroundNotification(List<Download> downloads, int notMetRequirements) {
         return helper().buildProgressNotification(
                 this,
-                R.drawable.ic_notification,
+                R.drawable.offline_ic_notification,
                 contentIntent(),
                 null,
                 downloads,

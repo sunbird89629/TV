@@ -56,6 +56,7 @@
     <!-- Hint -->
     <string name="shortcut"> 已于主萤幕新增捷径。</string>
 
+    <string name="downloads_title">下载</string>
     <!-- Offline download (mobile) -->
     <string name="offline_download">下载</string>
     <string name="offline_download_title">下载剧集</string>

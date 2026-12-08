@@ -1,4 +1,4 @@
-package com.fongmi.android.tv.offline;
+package com.fongmi.download;
 
 import android.content.Context;
 import android.content.Intent;
@@ -8,6 +8,7 @@ import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
@@ -18,6 +19,7 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
@@ -27,9 +29,6 @@ import androidx.media3.exoplayer.offline.Download;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.PlayerView;
 
-import com.fongmi.android.tv.R;
-import com.fongmi.android.tv.playback.PlaybackOrientation;
-import com.fongmi.android.tv.utils.Util;
 import com.google.android.material.color.MaterialColors;
 
 import java.io.IOException;
@@ -72,7 +71,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity {
         ViewCompat.requestApplyInsets(root);
         toolbar = findViewById(R.id.download_toolbar);
         toolbar.setTitle(R.string.downloads_action_play);
-        toolbar.setNavigationIcon(R.drawable.ic_control_back);
+        toolbar.setNavigationIcon(R.drawable.offline_ic_back);
         tintNavigationIcon(toolbar);
         toolbar.setNavigationContentDescription(R.string.downloads_back);
         toolbar.setNavigationOnClickListener(view -> finish());
@@ -88,7 +87,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity {
         playerView.setFullscreenButtonState(fullscreen);
         if (fullscreen) {
             applyFullscreen();
-            setRequestedOrientation(PlaybackOrientation.getEnterFullscreenOrientation(fullscreenPortrait));
+            setRequestedOrientation(enterFullscreenOrientation(fullscreenPortrait));
         }
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
@@ -97,6 +96,25 @@ public final class OfflinePlayerActivity extends AppCompatActivity {
                 else finish();
             }
         });
+    }
+
+    /** The orientation a fullscreen request should ask for, given the current video shape. */
+    private static int enterFullscreenOrientation(boolean portraitVideo) {
+        if (portraitVideo) return ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT;
+        return ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
+    }
+
+    /** Hides the system bars and lets a swipe reveal them temporarily. */
+    private void hideSystemUi() {
+        WindowInsetsControllerCompat insets = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        insets.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        insets.hide(WindowInsetsCompat.Type.systemBars());
+    }
+
+    private void showSystemUi() {
+        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).show(WindowInsetsCompat.Type.systemBars());
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
     }
 
     /**
@@ -132,7 +150,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity {
         if (enable) {
             previousOrientation = getRequestedOrientation();
             fullscreenPortrait = isPortraitVideo();
-            setRequestedOrientation(PlaybackOrientation.getEnterFullscreenOrientation(fullscreenPortrait));
+            setRequestedOrientation(enterFullscreenOrientation(fullscreenPortrait));
         } else {
             fullscreenPortrait = false;
             setRequestedOrientation(previousOrientation);
@@ -145,10 +163,10 @@ public final class OfflinePlayerActivity extends AppCompatActivity {
         toolbar.setVisibility(fullscreen ? View.GONE : View.VISIBLE);
         playerView.setFullscreenButtonState(fullscreen);
         if (fullscreen) {
-            Util.hideSystemUI(this);
+            hideSystemUi();
             playerView.showController();
         } else {
-            Util.showSystemUI(this);
+            showSystemUi();
         }
         ViewCompat.requestApplyInsets(root);
     }
@@ -200,7 +218,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity {
                     .build();
             playerView.setPlayer(player);
             playerView.setFullscreenButtonState(fullscreen);
-            if (fullscreen) Util.hideSystemUI(this);
+            if (fullscreen) hideSystemUi();
             player.addListener(new Player.Listener() {
                 @Override
                 public void onPlayerError(PlaybackException error) {
@@ -213,7 +231,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity {
                     boolean portrait = size.height > size.width;
                     if (portrait == fullscreenPortrait) return;
                     fullscreenPortrait = portrait;
-                    setRequestedOrientation(PlaybackOrientation.getEnterFullscreenOrientation(portrait));
+                    setRequestedOrientation(enterFullscreenOrientation(portrait));
                 }
             });
             player.setMediaItem(record.request.toMediaItem(), position);
@@ -244,14 +262,14 @@ public final class OfflinePlayerActivity extends AppCompatActivity {
     @Override
     public void onConfigurationChanged(@NonNull Configuration config) {
         super.onConfigurationChanged(config);
-        if (fullscreen) Util.hideSystemUI(this);
+        if (fullscreen) hideSystemUi();
         ViewCompat.requestApplyInsets(root);
     }
 
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (fullscreen && hasFocus) Util.hideSystemUI(this);
+        if (fullscreen && hasFocus) hideSystemUi();
     }
 
     @Override

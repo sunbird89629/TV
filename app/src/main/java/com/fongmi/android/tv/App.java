@@ -97,6 +97,7 @@ public class App extends Application implements Application.ActivityLifecycleCal
     public void onCreate() {
         super.onCreate();
         initRuntime();
+        Product.installDownload(this);
         Notify.createChannel();
         registerActivityLifecycleCallbacks(this);
     }

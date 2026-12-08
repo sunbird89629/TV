@@ -5,10 +5,20 @@ import android.os.Build;
 import android.view.DisplayCutout;
 
 import com.fongmi.android.tv.bean.Style;
+import com.fongmi.android.tv.download.VodSourceResolver;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.utils.ResUtil;
+import com.fongmi.download.OfflineWiring;
 
 public class Product {
+
+    /**
+     * Installs the host half of the download module. Only the mobile flavor links the module, so a
+     * whole-series download can resolve an episode's source without a player screen.
+     */
+    public static void installDownload(Context context) {
+        OfflineWiring.install(new VodSourceResolver());
+    }
 
     public static int getDeviceType() {
         return 1;

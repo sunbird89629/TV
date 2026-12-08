@@ -1,10 +1,6 @@
-package com.fongmi.android.tv.playback.vod;
+package com.fongmi.download;
 
 import androidx.annotation.Nullable;
-
-import com.fongmi.android.tv.bean.Episode;
-import com.fongmi.android.tv.bean.Flag;
-import com.fongmi.android.tv.bean.Result;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -20,11 +16,12 @@ import java.util.Objects;
  * the same episode maps to the same download record while a source/line/quality change maps to a
  * new one.</p>
  *
- * <p>The same value is used as the tag on the {@code PlaySpec} that is actually playing, which
- * lets the download entry prove that a resolved spec belongs to this exact episode before any
- * bytes are requested.</p>
+ * <p>The same value is used as the tag on the player's resolved spec, which lets the download
+ * entry prove that a resolved spec belongs to this exact episode before any bytes are requested.
+ * The host application builds the value from its own domain objects and passes only plain strings
+ * and the already-computed quality label.</p>
  */
-public final class VodDownloadTarget {
+public final class DownloadTarget {
 
     private static final char[] HEX = "0123456789abcdef".toCharArray();
     private static final String SEPARATOR = "\u001f";
@@ -41,7 +38,7 @@ public final class VodDownloadTarget {
     private final String qualityKey;
     private final String qualityName;
 
-    private VodDownloadTarget(String siteKey, String subscriptionKey, String vodId, String vodName, String lineKey, String lineName, String episodeKey, String episodeName, String qualityKey, String qualityName) {
+    private DownloadTarget(String siteKey, String subscriptionKey, String vodId, String vodName, String lineKey, String lineName, String episodeKey, String episodeName, String qualityKey, String qualityName) {
         this.siteKey = siteKey;
         this.subscriptionKey = subscriptionKey;
         this.vodId = vodId;
@@ -54,20 +51,26 @@ public final class VodDownloadTarget {
         this.qualityName = qualityName;
     }
 
+    /**
+     * Builds the identity of one episode the user is looking at.
+     *
+     * <p>{@code qualityPosition} is the position the player request selected, so a user-picked
+     * quality separates download records while the site default stays part of the base identity.
+     * {@code qualityName} is the display label of that quality, or empty when the site has no
+     * quality list.</p>
+     */
     @Nullable
-    public static VodDownloadTarget create(String siteKey, String subscriptionKey, String vodId, String vodName, Flag flag, Episode episode, @Nullable Result quality, int qualityPosition) {
+    public static DownloadTarget create(String siteKey, String subscriptionKey, String vodId, String vodName, @Nullable String lineKey, @Nullable String lineName, @Nullable String episodeKey, @Nullable String episodeName, @Nullable String qualityName, int qualityPosition) {
         siteKey = value(siteKey);
         subscriptionKey = value(subscriptionKey);
         vodId = value(vodId);
-        if (siteKey.isEmpty() || vodId.isEmpty() || flag == null || episode == null) return null;
-        String episodeKey = value(episode.getUrl());
-        if (episodeKey.isEmpty()) return null;
+        episodeKey = value(episodeKey);
+        if (siteKey.isEmpty() || vodId.isEmpty() || episodeKey.isEmpty()) return null;
         // Position 0 is the site default, so it adds no identity. A user-picked quality does.
         // The request, not a per-result quality list, decides this, so preload transitions and
         // replays keep the same identity.
         String qualityKey = qualityPosition > 0 ? String.valueOf(qualityPosition) : "";
-        String qualityName = qualityName(quality, qualityPosition);
-        return new VodDownloadTarget(siteKey, subscriptionKey, vodId, value(vodName), flag.getFlag(), flag.getShow(), episodeKey, episode.getName(), qualityKey, qualityName);
+        return new DownloadTarget(siteKey, subscriptionKey, vodId, value(vodName), value(lineKey), value(lineName), episodeKey, value(episodeName), qualityKey, value(qualityName));
     }
 
     public String getId() {
@@ -140,25 +143,19 @@ public final class VodDownloadTarget {
      * id and the same line/quality.
      */
     @Nullable
-    public static VodDownloadTarget restore(@Nullable String siteKey, @Nullable String subscriptionKey,
-                                            @Nullable String vodId, @Nullable String vodName,
-                                            @Nullable String lineKey, @Nullable String lineName,
-                                            @Nullable String episodeKey, @Nullable String episodeName,
-                                            @Nullable String qualityKey, @Nullable String qualityName) {
+    public static DownloadTarget restore(@Nullable String siteKey, @Nullable String subscriptionKey,
+                                         @Nullable String vodId, @Nullable String vodName,
+                                         @Nullable String lineKey, @Nullable String lineName,
+                                         @Nullable String episodeKey, @Nullable String episodeName,
+                                         @Nullable String qualityKey, @Nullable String qualityName) {
         siteKey = value(siteKey);
         subscriptionKey = value(subscriptionKey);
         vodId = value(vodId);
         episodeKey = value(episodeKey);
         if (siteKey.isEmpty() || vodId.isEmpty() || episodeKey.isEmpty()) return null;
-        return new VodDownloadTarget(siteKey, subscriptionKey, vodId, value(vodName),
+        return new DownloadTarget(siteKey, subscriptionKey, vodId, value(vodName),
                 value(lineKey), value(lineName), episodeKey, value(episodeName),
                 value(qualityKey), value(qualityName));
-    }
-
-    private static String qualityName(@Nullable Result quality, int qualityPosition) {
-        if (quality == null || quality.getUrl().getValues().isEmpty()) return "";
-        if (!quality.getUrl().isMulti()) return "";
-        return value(quality.getUrl().n(qualityPosition));
     }
 
     private static String value(@Nullable String value) {
@@ -186,7 +183,7 @@ public final class VodDownloadTarget {
     @Override
     public boolean equals(@Nullable Object obj) {
         if (this == obj) return true;
-        if (!(obj instanceof VodDownloadTarget it)) return false;
+        if (!(obj instanceof DownloadTarget it)) return false;
         return Objects.equals(siteKey, it.siteKey) && Objects.equals(subscriptionKey, it.subscriptionKey) && Objects.equals(vodId, it.vodId) && Objects.equals(lineKey, it.lineKey) && Objects.equals(episodeKey, it.episodeKey) && Objects.equals(qualityKey, it.qualityKey);
     }
 

@@ -63,7 +63,7 @@ public class VodPlaybackController {
      * or unresolved. The result is compared against the tag of the player's final resolved spec.
      */
     @Nullable
-    public VodDownloadTarget getDownloadTarget() {
+    public EpisodeRef getDownloadTarget() {
         return state.getPendingRequest() == null ? createDownloadTarget(state.getPlayingRequest()) : null;
     }
 
@@ -72,7 +72,7 @@ public class VodPlaybackController {
      * request so a later preload transition still matches the playing request.
      */
     @Nullable
-    public VodDownloadTarget createDownloadTarget(@Nullable VodPlayRequest request) {
+    public EpisodeRef createDownloadTarget(@Nullable VodPlayRequest request) {
         if (request == null || host.isHostFinishing()) return null;
         Flag flag = state.findFlag(host.getVodKey(), request);
         Episode episode = state.findEpisode(host.getVodKey(), flag, request);
@@ -80,7 +80,28 @@ public class VodPlaybackController {
         History history = state.getHistory();
         String name = history == null ? "" : history.getVodName();
         if (name.isEmpty()) name = host.getVodName();
-        return VodDownloadTarget.create(host.getVodKey(), VodConfig.getUrl(), host.getVodId(), name, flag, episode, state.getQuality(), request.getQualityPosition());
+        return ref(host.getVodKey(), VodConfig.getUrl(), host.getVodId(), name, flag, episode, state.getQuality(), request.getQualityPosition());
+    }
+
+    /**
+     * The identity inputs the download record hashes. A missing site, VOD id or episode address
+     * cannot identify anything, so no ref is produced rather than a ref that would collide.
+     */
+    @Nullable
+    private static EpisodeRef ref(String siteKey, String subscriptionKey, String vodId, String vodName, Flag flag, Episode episode, @Nullable Result quality, int qualityPosition) {
+        if (flag == null || episode == null) return null;
+        EpisodeRef ref = new EpisodeRef(siteKey, subscriptionKey, vodId, vodName, flag.getFlag(), flag.getShow(), episode.getUrl(), episode.getName(), qualityName(quality, qualityPosition), qualityPosition);
+        return ref.siteKey().isEmpty() || ref.vodId().isEmpty() || ref.episodeKey().isEmpty() ? null : ref;
+    }
+
+    /**
+     * The display label of the selected quality. The site default (position 0) and a result without
+     * a quality list carry no label, because they add no choice the user made.
+     */
+    private static String qualityName(@Nullable Result quality, int qualityPosition) {
+        if (quality == null || quality.getUrl().getValues().isEmpty()) return "";
+        if (!quality.getUrl().isMulti()) return "";
+        return quality.getUrl().n(qualityPosition);
     }
 
     /**
@@ -105,26 +126,26 @@ public class VodPlaybackController {
         Result quality = state.getQuality();
         int qualityPosition = state.getQualityPosition();
         List<SeriesDownloadEpisode> episodes = new ArrayList<>();
-        VodDownloadTarget first = null;
+        EpisodeRef first = null;
         for (Episode episode : listed) {
-            VodDownloadTarget target = VodDownloadTarget.create(host.getVodKey(), subscriptionUrl, host.getVodId(), title, flag, episode, quality, qualityPosition);
+            EpisodeRef target = ref(host.getVodKey(), subscriptionUrl, host.getVodId(), title, flag, episode, quality, qualityPosition);
             if (target == null) continue;
             if (first == null) first = target;
             episodes.add(new SeriesDownloadEpisode(target, episode.getUrl()));
         }
         if (episodes.isEmpty()) return null;
-        String qualityLabel = first.getQualityName();
+        String qualityLabel = first.qualityName();
         return new SeriesDownloadSnapshot(title, subscriptionUrl, host.getVodKey(), flag.getFlag(), flag.getShow(), qualityLabel, qualityPosition, state.isBuiltin(), state.isUseParse(), episodes, getDownloadTarget(), site.isEmpty() ? null : site);
     }
 
-    public record SeriesDownloadSnapshot(String title, String subscriptionUrl, String siteKey, String lineKey, String lineLabel, String qualityLabel, int qualityPosition, boolean builtin, boolean useParse, List<SeriesDownloadEpisode> episodes, @Nullable VodDownloadTarget currentTarget, @Nullable Site site) {
+    public record SeriesDownloadSnapshot(String title, String subscriptionUrl, String siteKey, String lineKey, String lineLabel, String qualityLabel, int qualityPosition, boolean builtin, boolean useParse, List<SeriesDownloadEpisode> episodes, @Nullable EpisodeRef currentTarget, @Nullable Site site) {
 
         public SeriesDownloadSnapshot {
             episodes = List.copyOf(episodes);
         }
     }
 
-    public record SeriesDownloadEpisode(VodDownloadTarget target, String sourceId) {
+    public record SeriesDownloadEpisode(EpisodeRef target, String sourceId) {
 
         public SeriesDownloadEpisode {
             sourceId = sourceId == null ? "" : sourceId;

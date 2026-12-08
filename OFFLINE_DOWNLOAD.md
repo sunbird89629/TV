@@ -2,6 +2,30 @@
 
 首版只在 FongMi 内播放，不导出文件。支持无 DRM 的 HTTP(S) MP4 和 HLS 点播。下载数据保存在应用私有目录，不占用播放器预加载缓存。离线播放器只读取已下载的数据，不访问网络。
 
+## 模块边界
+
+下载功能全部位于独立 Gradle 模块 `download/`（Android library，namespace `com.fongmi.download`）。只有手机版 flavor 依赖它：`app/build.gradle` 的 `mobileImplementation project(':download')`。
+
+- 引擎：`OfflineDownloads`（media3 DownloadManager、缓存、续传与移除）、`OfflineDownloaderFactory`、`OfflineKeys`、`OfflineMedia`、`OfflineRequestData`、`OfflinePendingStore`。
+- 剧组：`OfflineSeriesStore`（持久化状态）、`OfflineSeriesDownloads`（批量准备、暂停、继续、重试）。
+- 判定与身份：`DownloadTarget`（下载记录 id 与剧组 id）、`SourceFacts`、`DownloadPolicy`、`DownloadPlan`、`DownloadRejection`。
+- 界面与后台：`DownloadListActivity`、`OfflinePlayerActivity`、`OfflineDownloadService`，连同布局、文案、图标与清单组件。
+
+模块不包含站点、订阅和解析器知识。宿主通过一个端口接入：
+
+- `SourceResolver`：`subscriptionUrl()`、`bind(siteKey)`、`matchesSource(batch, binding)`、`resolve(batch, episode)`。
+- `OfflineWiring`：进程级注册点。未注册时每个待准备剧集都以 `SOURCE_CHANGED` 跳过，不发起请求。
+
+手机版实现在 `app/src/mobile/java/com/fongmi/android/tv/download/`：
+
+- `VodSourceResolver`：站点解析（`SiteApi`、`ParseRoute`、`TypeOneParse`）。
+- `VodSourceFacts`：把播放器的 `PlaySpec` 翻译成 `SourceFacts`。
+- `VodTargets`：把播放页的 `EpisodeRef` 翻译成 `DownloadTarget`。
+
+约束：`app/src/main` 不得引用模块类型，因为 TV flavor 不依赖该模块。播放页因此只用 `EpisodeRef` 这类纯字符串记录，由手机版代码转成下载身份。注入点是 `App.onCreate` 调用的 `Product.installDownload`；TV 版为空实现。
+
+持久化格式与模块位置无关：SharedPreferences 文件名与键、缓存目录名、下载记录 id 与剧组 id 的哈希配方、通知 channel id 和 JobScheduler job id 都保持不变，抽取模块不使已装设备的下载记录或文件失效。
+
 ## 使用
 
 1. 播放要下载的一集。
@@ -36,8 +60,11 @@
 用以下命令构建独立安装的测试版：
 
 ```sh
-bash gradlew :app:assembleMobileDebug -PofflinePreview=true
+./gradlew :download:assembleDebug
+./gradlew :app:assembleMobileDebug -PofflinePreview=true
 ```
+
+第一条只构建下载模块，用于确认模块本身的源码与资源无误；第二条构建完整安装包。TV 版用 `./gradlew :app:assembleLeanbackDebug`，它不依赖下载模块。
 
 测试版包名为 `com.fongmi.android.tv.offlinepreview`。本地产物为 `app/build/full-package/delivery/FongMi-5.9.0-offline-preview-arm64.apk`；`app/build/` 是本地构建目录，该 APK 不随仓库提交，全新检出中没有此文件。已核对本地 APK 的 APK Signature Scheme v2 签名、架构和离线下载组件。本地 APK 的 SHA-256 为 `561224befdf8a809782022d6daa58917f99e469fcc3b0993e0aefb3393bce373`。
 

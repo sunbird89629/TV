@@ -1,4 +1,4 @@
-package com.fongmi.android.tv.offline;
+package com.fongmi.android.tv.download;
 
 import android.net.Uri;
 
@@ -14,8 +14,14 @@ import com.fongmi.android.tv.player.extractor.Source;
 import com.fongmi.android.tv.player.media.PlaySpec;
 import com.fongmi.android.tv.player.parse.ParseRoute;
 import com.fongmi.android.tv.player.parse.TypeOneParse;
-import com.fongmi.android.tv.playback.vod.VodDownloadPlan;
 import com.fongmi.android.tv.utils.SourceUrl;
+import com.fongmi.download.DownloadPlan;
+import com.fongmi.download.DownloadPolicy;
+import com.fongmi.download.DownloadRejection;
+import com.fongmi.download.DownloadTarget;
+import com.fongmi.download.OfflineSeriesDownloads;
+import com.fongmi.download.OfflineSeriesStore;
+import com.fongmi.download.SourceResolver;
 import com.github.catvod.Proxy;
 import com.google.common.net.HttpHeaders;
 
@@ -24,48 +30,44 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
-final class OfflineSeriesResolver {
+/**
+ * The host half of a whole-series download: it knows the site, the parser and the subscription.
+ *
+ * <p>It resolves one snapshotted episode without widening eligibility. Direct results and an
+ * already-resolved current plan keep their previous path. A result that the player itself would
+ * parse (and only such a result) may use the independent type-1 HTTP parser; every other parse
+ * requirement keeps its original closed reason. The parser is never the player, so no playback
+ * state is read or changed here.</p>
+ */
+public final class VodSourceResolver implements SourceResolver {
 
-    private OfflineSeriesResolver() {
+    @Nullable
+    @Override
+    public String subscriptionUrl() {
+        return VodConfig.getUrl();
     }
 
     /**
-     * One resolution outcome. A usable plan is returned with no reason; a skipped episode carries
-     * only a closed {@link OfflineSeriesStore.Reason} code, never a message, URL, header or
-     * exception text.
+     * The live site instance for a key, so a batch can prove it still points at the same object the
+     * current configuration serves. A replaced site yields a new instance, which invalidates the
+     * batch instead of silently resolving it against different content.
      */
-    record Resolution(@Nullable VodDownloadPlan plan, @Nullable OfflineSeriesStore.Reason reason) {
-
-        static Resolution resolved(VodDownloadPlan plan) {
-            return new Resolution(plan, null);
-        }
-
-        static Resolution skipped(OfflineSeriesStore.Reason reason) {
-            return new Resolution(null, reason);
-        }
-    }
-
     @Nullable
-    static Site findSite(String key) {
-        Site site = VodConfig.get().getSite(key);
+    @Override
+    public Object bind(String siteKey) {
+        Site site = VodConfig.get().getSite(siteKey);
         return site.isEmpty() ? null : site;
     }
 
-    static boolean matchesSource(OfflineSeriesDownloads.Batch batch) {
-        return Objects.equals(batch.subscriptionUrl(), VodConfig.getUrl())
-                && batch.site() == findSite(batch.siteKey());
+    @Override
+    public boolean matchesSource(OfflineSeriesDownloads.Batch batch, @Nullable Object binding) {
+        return Objects.equals(batch.subscriptionUrl(), VodConfig.getUrl()) && binding == bind(batch.siteKey());
     }
 
-    /**
-     * Resolves one snapshotted episode without widening eligibility. Direct results and an
-     * already-resolved current plan keep their previous path. A result that the player itself
-     * would parse (and only such a result) may use the independent type-1 HTTP parser; every
-     * other parse requirement keeps its original closed reason. The parser is never the player,
-     * so no playback state is read or changed here.
-     */
-    static Resolution resolve(OfflineSeriesDownloads.Batch batch, OfflineSeriesDownloads.Episode episode) throws Exception {
-        if (!matchesSource(batch)) return Resolution.skipped(OfflineSeriesStore.Reason.SOURCE_CHANGED);
-        VodDownloadPlan current = episode.currentPlan();
+    @Override
+    public Resolution resolve(OfflineSeriesDownloads.Batch batch, OfflineSeriesDownloads.Episode episode) throws Exception {
+        if (!matchesSource(batch, batch.sourceBinding())) return Resolution.skipped(OfflineSeriesStore.Reason.SOURCE_CHANGED);
+        DownloadPlan current = episode.currentPlan();
         if (current != null && current.getRejection() == null && episode.target().equals(current.getTarget())
                 && isDirect(current.getUri())) return Resolution.resolved(current);
 
@@ -76,11 +78,12 @@ final class OfflineSeriesResolver {
             return Resolution.skipped(OfflineSeriesStore.Reason.UNSUPPORTED_SOURCE);
         }
         // A snapshot whose site is gone from the current config can no longer be honored exactly.
-        if (batch.site() == null && !SiteApi.PUSH.equals(batch.siteKey())) {
+        Site site = siteOf(batch.sourceBinding());
+        if (site == null && !SiteApi.PUSH.equals(batch.siteKey())) {
             return Resolution.skipped(OfflineSeriesStore.Reason.SOURCE_CHANGED);
         }
-        Result result = SiteApi.downloadContent(batch.siteKey(), batch.lineKey(), sourceId, batch.builtin(), batch.site());
-        if (!matchesSource(batch)) return Resolution.skipped(OfflineSeriesStore.Reason.SOURCE_CHANGED);
+        Result result = SiteApi.downloadContent(batch.siteKey(), batch.lineKey(), sourceId, batch.builtin(), site);
+        if (!matchesSource(batch, batch.sourceBinding())) return Resolution.skipped(OfflineSeriesStore.Reason.SOURCE_CHANGED);
         if (result.hasMsg()) throw new IOException("Episode source returned an error");
         if (!batch.lineKey().equals(result.getFlag())) return Resolution.skipped(OfflineSeriesStore.Reason.LINE_CHANGED);
 
@@ -97,7 +100,7 @@ final class OfflineSeriesResolver {
         if (position < 0) return Resolution.skipped(OfflineSeriesStore.Reason.QUALITY_MISMATCH);
         url.set(position);
         if (!isDirect(url.uri())) return Resolution.skipped(OfflineSeriesStore.Reason.UNSUPPORTED_SOURCE);
-        VodDownloadPlan plan = VodDownloadPlan.create(episode.target(), PlaySpec.from(result, episode.target().getId(), null), false);
+        DownloadPlan plan = DownloadPolicy.create(episode.target(), VodSourceFacts.of(PlaySpec.from(result, episode.target().getId(), null), false));
         if (plan.getRejection() != null) return Resolution.skipped(reason(plan.getRejection()));
         return Resolution.resolved(plan);
     }
@@ -108,8 +111,8 @@ final class OfflineSeriesResolver {
      * can never fall back to another quality. Auth and expanded-episode results keep their
      * previous restrictions, while DRM and live hints are rejected before the parser is called.
      */
-    private static Resolution parse(OfflineSeriesDownloads.Batch batch, OfflineSeriesDownloads.Episode episode,
-                                    Result result) throws Exception {
+    private Resolution parse(OfflineSeriesDownloads.Batch batch, OfflineSeriesDownloads.Episode episode,
+                             Result result) throws Exception {
         if (result.getAuth() != null) return Resolution.skipped(OfflineSeriesStore.Reason.PLAYBACK_AUTH);
         if (!result.getResolvedEpisodes().isEmpty()) {
             return Resolution.skipped(OfflineSeriesStore.Reason.EXPANDED_EPISODE);
@@ -130,10 +133,10 @@ final class OfflineSeriesResolver {
         // Only type-1 HTTP JSON is independent of the player. Anything else keeps the reason the
         // original playback gate would have reported.
         if (parser.getType() != 1) return Resolution.skipped(parseReason(result));
-        if (!matchesSource(batch)) return Resolution.skipped(OfflineSeriesStore.Reason.SOURCE_CHANGED);
+        if (!matchesSource(batch, batch.sourceBinding())) return Resolution.skipped(OfflineSeriesStore.Reason.SOURCE_CHANGED);
 
         TypeOneParse.Resolved parsed = TypeOneParse.resolve(parser, result);
-        if (!matchesSource(batch)) return Resolution.skipped(OfflineSeriesStore.Reason.SOURCE_CHANGED);
+        if (!matchesSource(batch, batch.sourceBinding())) return Resolution.skipped(OfflineSeriesStore.Reason.SOURCE_CHANGED);
         if (parsed == null || parsed.url() == null || parsed.url().trim().isEmpty()) {
             // The parser reached no media address. Treat it as transient so the episode can be
             // retried; never record the raw address or headers.
@@ -146,9 +149,14 @@ final class OfflineSeriesResolver {
         spec.setUrl(parsed.url());
         spec.setHeaders(downloadHeaders(parsed.headers()));
         if (!isDirect(spec.getUri())) return Resolution.skipped(OfflineSeriesStore.Reason.UNSUPPORTED_SOURCE);
-        VodDownloadPlan plan = VodDownloadPlan.create(episode.target(), spec, false);
+        DownloadPlan plan = DownloadPolicy.create(episode.target(), VodSourceFacts.of(spec, false));
         if (plan.getRejection() != null) return Resolution.skipped(reason(plan.getRejection()));
         return Resolution.resolved(plan);
+    }
+
+    @Nullable
+    private static Site siteOf(@Nullable Object binding) {
+        return binding instanceof Site site ? site : null;
     }
 
     private static OfflineSeriesStore.Reason parseReason(Result result) {
@@ -168,7 +176,7 @@ final class OfflineSeriesResolver {
         return copy;
     }
 
-    private static OfflineSeriesStore.Reason reason(VodDownloadPlan.Rejection rejection) {
+    private static OfflineSeriesStore.Reason reason(DownloadRejection rejection) {
         return switch (rejection) {
             case UNAVAILABLE -> OfflineSeriesStore.Reason.PLAN_UNAVAILABLE;
             case NOT_RESOLVED -> OfflineSeriesStore.Reason.PLAN_NOT_RESOLVED;

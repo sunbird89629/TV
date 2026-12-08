@@ -1,4 +1,4 @@
-package com.fongmi.android.tv.offline;
+package com.fongmi.download;
 
 import android.net.Uri;
 

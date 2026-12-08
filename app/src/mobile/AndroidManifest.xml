@@ -8,7 +8,6 @@
 
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <supports-screens
         android:anyDensity="true"
@@ -185,15 +184,6 @@
             android:configChanges="screenSize|smallestScreenSize|screenLayout" />
 
         <activity
-            android:name=".offline.DownloadListActivity"
-            android:exported="false" />
-
-        <activity
-            android:name=".offline.OfflinePlayerActivity"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
-            android:exported="false" />
-
-        <activity
             android:name=".ui.activity.HistoryActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout" />
 
@@ -228,16 +218,6 @@
         <service
             android:name=".service.DLNACastService"
             android:exported="false" />
-
-        <service
-            android:name=".offline.OfflineDownloadService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-
-        <service
-            android:name="androidx.media3.exoplayer.scheduler.PlatformScheduler$PlatformSchedulerService"
-            android:exported="true"
-            android:permission="android.permission.BIND_JOB_SERVICE" />
 
     </application>
 </manifest>

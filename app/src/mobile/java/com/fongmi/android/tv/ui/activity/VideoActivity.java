@@ -64,19 +64,18 @@ import com.fongmi.android.tv.databinding.ActivityVideoBinding;
 import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.event.CastEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
+import com.fongmi.android.tv.download.VodSourceFacts;
+import com.fongmi.android.tv.download.VodTargets;
 import com.fongmi.android.tv.impl.CustomTarget;
 import com.fongmi.android.tv.model.VideoViewModel;
-import com.fongmi.android.tv.offline.OfflineDownloads;
-import com.fongmi.android.tv.offline.OfflineSeriesDownloads;
 import com.fongmi.android.tv.playback.ExternalPlayback;
 import com.fongmi.android.tv.playback.PlaybackAction;
 import com.fongmi.android.tv.playback.PlaybackIntent;
 import com.fongmi.android.tv.playback.PlaybackOrientation;
 import com.fongmi.android.tv.playback.PlaybackReset;
 import com.fongmi.android.tv.playback.PlaybackResult;
+import com.fongmi.android.tv.playback.vod.EpisodeRef;
 import com.fongmi.android.tv.playback.vod.VodDetailResult;
-import com.fongmi.android.tv.playback.vod.VodDownloadPlan;
-import com.fongmi.android.tv.playback.vod.VodDownloadTarget;
 import com.fongmi.android.tv.playback.vod.VodPlayRequest;
 import com.fongmi.android.tv.playback.vod.VodPlaybackController;
 import com.fongmi.android.tv.playback.vod.VodPlaybackHost;
@@ -121,6 +120,12 @@ import com.fongmi.android.tv.utils.Sniffer;
 import com.fongmi.android.tv.utils.Timer;
 import com.fongmi.android.tv.utils.Traffic;
 import com.fongmi.android.tv.utils.Util;
+import com.fongmi.download.DownloadPlan;
+import com.fongmi.download.DownloadPolicy;
+import com.fongmi.download.DownloadRejection;
+import com.fongmi.download.DownloadTarget;
+import com.fongmi.download.OfflineDownloads;
+import com.fongmi.download.OfflineSeriesDownloads;
 import com.github.catvod.utils.UriUtil;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import org.greenrobot.eventbus.Subscribe;
@@ -1030,12 +1035,13 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
             Notify.show(R.string.offline_download_unavailable);
             return;
         }
-        VodDownloadTarget target = mVod.getDownloadTarget();
+        EpisodeRef ref = mVod.getDownloadTarget();
+        DownloadTarget target = VodTargets.of(ref);
         PlaySpec spec;
-        VodDownloadPlan plan;
+        DownloadPlan plan;
         try {
-            spec = target == null ? null : player().getResolvedPlaySpec(target);
-            plan = VodDownloadPlan.create(target, spec, isLivePlayback());
+            spec = ref == null ? null : player().getResolvedPlaySpec(ref);
+            plan = DownloadPolicy.create(target, VodSourceFacts.of(spec, isLivePlayback()));
         } catch (RuntimeException e) {
             Notify.show(R.string.offline_download_unsupported_source);
             return;
@@ -1047,7 +1053,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         confirmDownload(plan);
     }
 
-    private int downloadRejection(VodDownloadPlan.Rejection rejection) {
+    private int downloadRejection(DownloadRejection rejection) {
         return switch (rejection) {
             case NOT_RESOLVED -> R.string.offline_download_unresolved;
             case LIVE -> R.string.offline_download_live;
@@ -1059,8 +1065,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         };
     }
 
-    private void confirmDownload(VodDownloadPlan plan) {
-        VodDownloadTarget target = plan.getTarget();
+    private void confirmDownload(DownloadPlan plan) {
+        DownloadTarget target = plan.getTarget();
         String line = target.getLineName().isEmpty() ? getString(R.string.offline_download_default_line) : target.getLineName();
         String quality = target.getQualityName().isEmpty() ? getString(R.string.offline_download_default_quality) : target.getQualityName();
         new MaterialAlertDialogBuilder(this)
@@ -1078,13 +1084,13 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         return getString(R.string.offline_download_source_direct);
     }
 
-    private void enqueueDownload(VodDownloadPlan plan) {
-        VodDownloadPlan current = revalidateDownload(plan.getTarget());
+    private void enqueueDownload(DownloadPlan plan) {
+        DownloadPlan current = revalidateDownload(plan.getTarget());
         if (current == null || current.getRejection() != null) {
             Notify.show(current == null ? R.string.offline_download_unresolved : downloadRejection(current.getRejection()));
             return;
         }
-        VodDownloadTarget target = current.getTarget();
+        DownloadTarget target = current.getTarget();
         registerSingleDownload(current);
         try {
             OfflineDownloads.get(this).enqueue(target.getId(), target.getDisplayTitle(), current.getUri(), current.getMimeType(), current.getHeaders(), error -> {
@@ -1106,19 +1112,20 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
      * pause/resume/retry business layer can see it exactly like a whole-series episode. The source
      * context stays original identity only; the resolved URL and headers remain in media3.
      */
-    private void registerSingleDownload(VodDownloadPlan plan) {
-        VodDownloadTarget target = plan.getTarget();
+    private void registerSingleDownload(DownloadPlan plan) {
+        DownloadTarget target = plan.getTarget();
         if (target == null) return;
         try {
             VodPlaybackController.SeriesDownloadSnapshot snapshot = mVod.createSeriesDownloadSnapshot();
             if (snapshot != null) {
                 for (VodPlaybackController.SeriesDownloadEpisode item : snapshot.episodes()) {
-                    if (!item.target().getId().equals(target.getId())) continue;
+                    DownloadTarget itemTarget = VodTargets.of(item.target());
+                    if (itemTarget == null || !itemTarget.getId().equals(target.getId())) continue;
                     OfflineSeriesDownloads.Batch batch = new OfflineSeriesDownloads.Batch(
                             target.getGroupId(), snapshot.title(), snapshot.subscriptionUrl(), snapshot.siteKey(),
                             snapshot.lineKey(), seriesLineLabel(snapshot), seriesQualityLabel(snapshot),
                             snapshot.qualityPosition(), snapshot.builtin(), snapshot.useParse(),
-                            List.of(new OfflineSeriesDownloads.Episode(target, item.sourceId(), null)), snapshot.site());
+                            List.of(new OfflineSeriesDownloads.Episode(itemTarget, item.sourceId(), null)), snapshot.site());
                     OfflineSeriesDownloads.registerSingle(getApplicationContext(), batch);
                     return;
                 }
@@ -1153,12 +1160,13 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
      * episode is no longer the one playing, so a selection/fallback/preload change between the
      * confirmation and the tap cannot silently enqueue different content.
      */
-    private VodDownloadPlan revalidateDownload(VodDownloadTarget confirmed) {
+    private DownloadPlan revalidateDownload(DownloadTarget confirmed) {
         if (service() == null || !isNativePlaybackCurrent()) return null;
-        VodDownloadTarget target = mVod.getDownloadTarget();
+        EpisodeRef ref = mVod.getDownloadTarget();
+        DownloadTarget target = VodTargets.of(ref);
         if (target == null || !target.equals(confirmed)) return null;
         try {
-            return VodDownloadPlan.create(target, player().getResolvedPlaySpec(target), isLivePlayback());
+            return DownloadPolicy.create(target, VodSourceFacts.of(player().getResolvedPlaySpec(ref), isLivePlayback()));
         } catch (RuntimeException e) {
             return null;
         }
@@ -1379,12 +1387,18 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     private void enqueueSeriesDownload(VodPlaybackController.SeriesDownloadSnapshot snapshot) {
         List<VodPlaybackController.SeriesDownloadEpisode> source = snapshot.episodes();
         List<OfflineSeriesDownloads.Episode> episodes = new ArrayList<>(source.size());
+        DownloadTarget current = VodTargets.of(snapshot.currentTarget());
         for (VodPlaybackController.SeriesDownloadEpisode item : source) {
-            VodDownloadPlan plan = null;
-            if (snapshot.currentTarget() != null && snapshot.currentTarget().getId().equals(item.target().getId())) plan = currentSeriesPlan(item.target());
-            episodes.add(new OfflineSeriesDownloads.Episode(item.target(), item.sourceId(), plan));
+            DownloadTarget target = VodTargets.of(item.target());
+            if (target == null) continue;
+            DownloadPlan plan = current != null && current.getId().equals(target.getId()) ? currentSeriesPlan(target) : null;
+            episodes.add(new OfflineSeriesDownloads.Episode(target, item.sourceId(), plan));
         }
-        String id = source.get(0).target().getGroupId();
+        if (episodes.isEmpty()) {
+            Notify.show(R.string.offline_series_download_unavailable);
+            return;
+        }
+        String id = episodes.get(0).target().getGroupId();
         OfflineSeriesDownloads.Batch batch = new OfflineSeriesDownloads.Batch(id, snapshot.title(), snapshot.subscriptionUrl(), snapshot.siteKey(), snapshot.lineKey(), seriesLineLabel(snapshot), seriesQualityLabel(snapshot), snapshot.qualityPosition(), snapshot.builtin(), snapshot.useParse(), episodes, snapshot.site());
         boolean accepted;
         try {
@@ -1409,13 +1423,14 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
      * still belongs to that episode. Any other episode is resolved by the batch producer.
      */
     @Nullable
-    private VodDownloadPlan currentSeriesPlan(VodDownloadTarget target) {
+    private DownloadPlan currentSeriesPlan(DownloadTarget target) {
         if (service() == null || !isNativePlaybackCurrent()) return null;
-        VodDownloadTarget active = mVod.getDownloadTarget();
+        EpisodeRef ref = mVod.getDownloadTarget();
+        DownloadTarget active = VodTargets.of(ref);
         if (active == null || !active.getId().equals(target.getId())) return null;
         try {
-            PlaySpec spec = player().getResolvedPlaySpec(active);
-            VodDownloadPlan plan = VodDownloadPlan.create(active, spec, isLivePlayback());
+            PlaySpec spec = player().getResolvedPlaySpec(ref);
+            DownloadPlan plan = DownloadPolicy.create(active, VodSourceFacts.of(spec, isLivePlayback()));
             return plan.getRejection() == null ? plan : null;
         } catch (RuntimeException e) {
             return null;

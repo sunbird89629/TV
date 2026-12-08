@@ -1,4 +1,4 @@
-package com.fongmi.android.tv.offline;
+package com.fongmi.download;
 
 import android.content.Context;
 import android.content.Intent;
@@ -24,7 +24,6 @@ import androidx.media3.exoplayer.offline.Download;
 import androidx.media3.exoplayer.offline.DownloadCursor;
 import androidx.media3.exoplayer.offline.DownloadManager;
 
-import com.fongmi.android.tv.R;
 import com.google.android.flexbox.FlexboxLayout;
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.button.MaterialButton;
@@ -105,7 +104,7 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
         setContentView(R.layout.activity_download_list);
         MaterialToolbar toolbar = findViewById(R.id.download_toolbar);
         toolbar.setTitle(R.string.downloads_title);
-        toolbar.setNavigationIcon(R.drawable.ic_control_back);
+        toolbar.setNavigationIcon(R.drawable.offline_ic_back);
         tintNavigationIcon(toolbar);
         toolbar.setNavigationContentDescription(R.string.downloads_back);
         toolbar.setNavigationOnClickListener(view -> finish());
@@ -945,7 +944,7 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
         chip.setText(text);
         chip.setTextSize(12);
         chip.setGravity(Gravity.CENTER);
-        chip.setBackgroundResource(R.drawable.shape_track_role);
+        chip.setBackgroundResource(R.drawable.offline_shape_track);
         chip.setPadding(dp(8), dp(4), dp(8), dp(4));
         chip.setMinHeight(dp(28));
         int background;

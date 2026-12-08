@@ -1,10 +1,16 @@
 package com.fongmi.android.tv;
 
+import android.content.Context;
+
 import com.fongmi.android.tv.bean.Style;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.utils.ResUtil;
 
 public class Product {
+
+    /** The download module is not part of this flavor, so there is nothing to install. */
+    public static void installDownload(Context context) {
+    }
 
     public static int getDeviceType() {
         return 0;

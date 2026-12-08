@@ -1,4 +1,4 @@
-package com.fongmi.android.tv.offline;
+package com.fongmi.download;
 
 import android.content.Context;
 import android.os.Handler;
@@ -7,10 +7,6 @@ import android.os.Looper;
 import androidx.annotation.Nullable;
 import androidx.media3.exoplayer.offline.Download;
 
-import com.fongmi.android.tv.bean.Site;
-import com.fongmi.android.tv.api.config.VodConfig;
-import com.fongmi.android.tv.playback.vod.VodDownloadPlan;
-import com.fongmi.android.tv.playback.vod.VodDownloadTarget;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -288,14 +284,14 @@ public final class OfflineSeriesDownloads {
         OfflineSeriesStore.GroupSource contextInfo = store.source(key);
         if (contextInfo == null || contextInfo.source() == null) return false;
         OfflineSeriesStore.Source source = contextInfo.source();
-        String subscription = VodConfig.getUrl();
+        String subscription = OfflineWiring.subscription();
         if (source.subscriptionFingerprint().isEmpty()
                 || !source.subscriptionFingerprint().equals(OfflineSeriesStore.fingerprint(subscription))) {
             return false;
         }
         OfflineSeriesStore.SourceEpisode info = contextInfo.episodes().get(id);
         if (info == null || info.sourceId().isEmpty()) return false;
-        VodDownloadTarget target = VodDownloadTarget.restore(source.siteKey(), subscription,
+        DownloadTarget target = DownloadTarget.restore(source.siteKey(), subscription,
                 info.vodId(), info.vodName(), source.lineKey(), info.lineName(), info.episodeKey(),
                 info.episodeName(), info.qualityKey(), info.qualityName());
         return target != null && id.equals(target.getId());
@@ -363,7 +359,7 @@ public final class OfflineSeriesDownloads {
         if (retryable.isEmpty()) return;
         Batch batch = new Batch(all.id(), all.title(), all.subscriptionUrl(), all.siteKey(), all.lineKey(),
                 all.lineLabel(), all.qualityLabel(), all.qualityPosition(), all.builtin(), all.useParse(),
-                retryable, all.site());
+                retryable, all.sourceBinding());
         submit(context, key, batch);
     }
 
@@ -456,7 +452,7 @@ public final class OfflineSeriesDownloads {
         if (episodes.isEmpty()) return null;
         return new Batch(batch.id(), batch.title(), batch.subscriptionUrl(), batch.siteKey(), batch.lineKey(),
                 batch.lineLabel(), batch.qualityLabel(), batch.qualityPosition(), batch.builtin(),
-                batch.useParse(), episodes, batch.site());
+                batch.useParse(), episodes, batch.sourceBinding());
     }
 
     /**
@@ -471,7 +467,7 @@ public final class OfflineSeriesDownloads {
         for (Episode episode : second.episodes()) episodes.putIfAbsent(episode.target().getId(), episode);
         return new Batch(second.id(), second.title(), second.subscriptionUrl(), second.siteKey(),
                 second.lineKey(), second.lineLabel(), second.qualityLabel(), second.qualityPosition(),
-                second.builtin(), second.useParse(), new ArrayList<>(episodes.values()), second.site());
+                second.builtin(), second.useParse(), new ArrayList<>(episodes.values()), second.sourceBinding());
     }
 
     private static Attempt mergeAttempts(Attempt first, Attempt second) {
@@ -542,12 +538,12 @@ public final class OfflineSeriesDownloads {
                     }
                 }
                 if (isPaused(store, groupId) || invalidated(groupId, attempt.epoch())) break;
-                if (!onMain(() -> OfflineSeriesResolver.matchesSource(batch))) {
+                if (!onMain(() -> OfflineWiring.matchesSource(batch))) {
                     recordResolutionIssue(store, groupId, id, OfflineSeriesStore.Reason.SOURCE_CHANGED);
                     continue;
                 }
 
-                OfflineSeriesResolver.Resolution resolution;
+                SourceResolver.Resolution resolution;
                 try {
                     resolution = resolve(batch, episode, attempt.epoch());
                 } catch (AttemptInvalidatedException e) {
@@ -573,11 +569,11 @@ public final class OfflineSeriesDownloads {
                     update(store, groupId, id, OfflineSeriesStore.State.PENDING);
                     break;
                 }
-                if (!onMain(() -> OfflineSeriesResolver.matchesSource(batch))) {
+                if (!onMain(() -> OfflineWiring.matchesSource(batch))) {
                     recordResolutionIssue(store, groupId, id, OfflineSeriesStore.Reason.SOURCE_CHANGED);
                     continue;
                 }
-                VodDownloadPlan plan = resolution.plan();
+                DownloadPlan plan = resolution.plan();
                 if (plan == null || plan.getRejection() != null) {
                     recordResolutionIssue(store, groupId, id, resolution.reason());
                     continue;
@@ -667,7 +663,7 @@ public final class OfflineSeriesDownloads {
         OfflineSeriesStore.Series group = findGroup(store, groupId);
         if (group == null) return null;
         OfflineSeriesStore.Source source = context.source();
-        String subscription = VodConfig.getUrl();
+        String subscription = OfflineWiring.subscription();
         if (source.subscriptionFingerprint().isEmpty()
                 || !source.subscriptionFingerprint().equals(OfflineSeriesStore.fingerprint(subscription))) {
             return null;
@@ -678,7 +674,7 @@ public final class OfflineSeriesDownloads {
             if (!wanted.isEmpty() && !wanted.contains(stored.id())) continue;
             OfflineSeriesStore.SourceEpisode info = context.episodes().get(stored.id());
             if (info == null || info.sourceId().isEmpty()) continue;
-            VodDownloadTarget target = VodDownloadTarget.restore(source.siteKey(), subscription,
+            DownloadTarget target = DownloadTarget.restore(source.siteKey(), subscription,
                     info.vodId(), info.vodName(), source.lineKey(), info.lineName(), info.episodeKey(),
                     info.episodeName(), info.qualityKey(), info.qualityName());
             // Only regroup an exact identity. A title match or a stale row must stay an orphan card.
@@ -730,7 +726,7 @@ public final class OfflineSeriesDownloads {
     private static Map<String, OfflineSeriesStore.SourceEpisode> sourceEpisodes(Batch batch) {
         Map<String, OfflineSeriesStore.SourceEpisode> result = new HashMap<>();
         for (Episode episode : batch.episodes()) {
-            VodDownloadTarget target = episode.target();
+            DownloadTarget target = episode.target();
             String id = target.getId();
             if (id.isEmpty() || episode.sourceId().isEmpty()) continue;
             result.put(id, new OfflineSeriesStore.SourceEpisode(episode.sourceId(), target.getVodId(),
@@ -779,7 +775,7 @@ public final class OfflineSeriesDownloads {
         try {
             if (isPaused(store, attempt.batch().id())) return true;
             if (invalidated(attempt.batch().id(), attempt.epoch())) return true;
-            return !OfflineSeriesResolver.matchesSource(attempt.batch());
+            return !OfflineWiring.matchesSource(attempt.batch());
         } catch (RuntimeException ignored) {
             return true;
         }
@@ -877,13 +873,13 @@ public final class OfflineSeriesDownloads {
         return onMain(() -> downloads.seriesState(id));
     }
 
-    private static OfflineSeriesResolver.Resolution resolve(Batch batch, Episode episode, long epoch) throws Exception {
+    private static SourceResolver.Resolution resolve(Batch batch, Episode episode, long epoch) throws Exception {
         String key = batch.id();
         if (invalidated(key, epoch)) throw new AttemptInvalidatedException();
         awaitStaleResolver(key, epoch);
         if (invalidated(key, epoch)) throw new AttemptInvalidatedException();
 
-        Future<OfflineSeriesResolver.Resolution> future;
+        Future<SourceResolver.Resolution> future;
         try {
             future = RESOLVER_EXECUTOR.submit(() -> {
                 ResolveOwner owner = new ResolveOwner(key, epoch);
@@ -892,7 +888,7 @@ public final class OfflineSeriesDownloads {
                 }
                 try {
                     if (invalidated(key, epoch)) throw new AttemptInvalidatedException();
-                    return OfflineSeriesResolver.resolve(batch, episode);
+                    return OfflineWiring.resolve(batch, episode);
                 } finally {
                     RESOLVER_OWNER.compareAndSet(owner, null);
                 }
@@ -908,7 +904,7 @@ public final class OfflineSeriesDownloads {
                 future.cancel(true);
                 throw new AttemptInvalidatedException();
             }
-            OfflineSeriesResolver.Resolution resolution = future.get(RESOLVE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            SourceResolver.Resolution resolution = future.get(RESOLVE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
             if (invalidated(key, epoch)) throw new AttemptInvalidatedException();
             return resolution;
         } catch (TimeoutException e) {
@@ -958,7 +954,7 @@ public final class OfflineSeriesDownloads {
     }
 
     private static Exception enqueue(OfflineDownloads downloads, @Nullable OfflineSeriesStore store, Attempt attempt,
-                                     String id, Episode episode, VodDownloadPlan plan, long removalEpoch) throws Exception {
+                                     String id, Episode episode, DownloadPlan plan, long removalEpoch) throws Exception {
         Batch batch = attempt.batch();
         if (OfflineDownloads.removalChanged(id, removalEpoch)) return null;
         if (isPaused(store, batch.id()) || invalidated(batch.id(), attempt.epoch())) return null;
@@ -1093,7 +1089,7 @@ public final class OfflineSeriesDownloads {
     }
 
     /** One episode in the approved snapshot. */
-    public record Episode(VodDownloadTarget target, String sourceId, @Nullable VodDownloadPlan currentPlan) {
+    public record Episode(DownloadTarget target, String sourceId, @Nullable DownloadPlan currentPlan) {
 
         public Episode {
             target = Objects.requireNonNull(target, "target");
@@ -1101,16 +1097,22 @@ public final class OfflineSeriesDownloads {
         }
     }
 
-    /** Immutable snapshot of the line, quality and episode list the user approved. */
+    /**
+     * Immutable snapshot of the line, quality and episode list the user approved.
+     *
+     * <p>{@code sourceBinding} is the host's own site context for {@code siteKey}, obtained from
+     * {@link OfflineWiring#bind(String)} and never inspected here. It lets the host prove that a
+     * batch still belongs to the site it was snapshotted from.</p>
+     */
     public record Batch(String id, String title, String subscriptionUrl, String siteKey, String lineKey,
                         String lineLabel, String qualityLabel, int qualityPosition, boolean builtin,
-                        boolean useParse, List<Episode> episodes, @Nullable Site site) {
+                        boolean useParse, List<Episode> episodes, @Nullable Object sourceBinding) {
 
         public Batch(String id, String title, String subscriptionUrl, String siteKey, String lineKey,
                      String lineLabel, String qualityLabel, int qualityPosition, boolean builtin,
                      boolean useParse, List<Episode> episodes) {
             this(id, title, subscriptionUrl, siteKey, lineKey, lineLabel, qualityLabel, qualityPosition,
-                    builtin, useParse, episodes, OfflineSeriesResolver.findSite(siteKey == null ? "" : siteKey));
+                    builtin, useParse, episodes, OfflineWiring.bind(siteKey));
         }
 
         public Batch {

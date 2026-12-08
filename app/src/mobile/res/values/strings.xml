@@ -56,6 +56,7 @@
     <!-- Hint -->
     <string name="shortcut">Shortcut has been added.</string>
 
+    <string name="downloads_title">Downloads</string>
     <!-- Offline download (mobile) -->
     <string name="offline_download">Download</string>
     <string name="offline_download_title">Download episode</string>
