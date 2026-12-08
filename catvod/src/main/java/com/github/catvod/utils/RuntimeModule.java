@@ -23,10 +23,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -45,6 +47,12 @@ public enum RuntimeModule {
     OCR("ocr", "OCR", "libmlkit_google_ocr_pipeline.so");
 
     private static final String OCR_MODEL_PREFIX = "assets/mlkit-google-ocr-models/";
+
+    // 允许签发运行时模块的证书 SHA-256（小写十六进制）。宿主自身的签名会自动加入白名单，
+    // 因此自签宿主 + 官方模块可以共存；新增发布证书时在此追加即可。
+    private static final Set<String> TRUSTED_SIGNER_DIGESTS = Set.of(
+            "7223de1aae9e09110a3007c980af081b1609a3fec5bbbdfa7d9cedb3525110a1" // CN=FongMi
+    );
 
     public final String id;
     public final String title;
@@ -119,6 +127,7 @@ public enum RuntimeModule {
 
     public PackageInfo validate(File file) throws IOException {
         PackageInfo info = Runtime.context().getPackageManager().getPackageArchiveInfo(file.getPath(), signatureFlags() | PackageManager.GET_SIGNATURES);
+        if (info == null) throw new IOException("Unreadable " + title + " APK " + file.getName() + " (" + file.length() + " bytes)");
         Metadata metadata = readMetadata(file, info);
         verifyHostLibrary(metadata);
         try (ZipFile apk = new ZipFile(file)) {
@@ -477,12 +486,27 @@ public enum RuntimeModule {
     private void verifyPackage(PackageInfo info) throws IOException {
         if (info == null || info.applicationInfo == null || versionCode(info) <= 0 || info.versionName == null || info.versionName.isEmpty() || !getPackageName().equals(info.packageName) || info.splitNames != null && info.splitNames.length != 0) throw new IOException("Invalid runtime package");
         try {
-            PackageInfo host = Runtime.context().getPackageManager().getPackageInfo(Runtime.context().getPackageName(), signatureFlags());
-            Signature[] expected = signatures(host);
+            Set<String> trusted = trustedSignerDigests();
             Signature[] actual = signatures(info);
-            if (expected == null || actual == null || expected.length == 0 || expected.length != actual.length || !Arrays.asList(expected).containsAll(Arrays.asList(actual))) throw new IOException("Invalid runtime signer");
+            if (actual == null || actual.length == 0) throw new IOException("Invalid runtime signer: signer is missing");
+            for (Signature signature : actual) if (!trusted.contains(digest(signature.toByteArray()))) throw new IOException("Invalid runtime signer: untrusted certificate");
         } catch (PackageManager.NameNotFoundException e) {
             throw new IOException("Unable to verify runtime signer", e);
+        }
+    }
+
+    private static Set<String> trustedSignerDigests() throws PackageManager.NameNotFoundException {
+        Set<String> trusted = new HashSet<>(TRUSTED_SIGNER_DIGESTS);
+        Signature[] host = signatures(Runtime.context().getPackageManager().getPackageInfo(Runtime.context().getPackageName(), signatureFlags()));
+        if (host != null) for (Signature signature : host) trusted.add(digest(signature.toByteArray()));
+        return trusted;
+    }
+
+    private static String digest(byte[] certificate) {
+        try {
+            return hex(MessageDigest.getInstance("SHA-256").digest(certificate));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is unavailable", e);
         }
     }
 

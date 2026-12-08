@@ -151,6 +151,7 @@ public class Nano extends NanoHTTPD {
         try {
             if (path.isEmpty()) path = INDEX;
             InputStream is = Asset.open(path);
+            if (is == null) return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_HTML, null, 0);
             return newFixedLengthResponse(Response.Status.OK, getMimeTypeForFile(path), is, -1);
         } catch (Exception e) {
             return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_HTML, null, 0);

@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -63,14 +64,19 @@ public final class OfflineSeriesDownloads {
     private static final long ENQUEUE_TIMEOUT_MS = TimeUnit.SECONDS.toMillis(60);
     private static final long SERIES_SETTLE_TIMEOUT_MS = TimeUnit.SECONDS.toMillis(2);
     private static final long SERIES_SETTLE_POLL_MS = 100;
+    private static final long RESOLVE_CANCEL_WAIT_MS = TimeUnit.SECONDS.toMillis(2);
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final Set<String> PREPARING = ConcurrentHashMap.newKeySet();
-    private static final Map<String, Batch> RERUN = new ConcurrentHashMap<>();
+    private static final Map<String, Attempt> RERUN = new ConcurrentHashMap<>();
+    // Bumped by whole-group pause. An older batch or resolve that captured an older value must
+    // never be accepted, even when the group is resumed again before it finishes.
+    private static final Map<String, Long> ATTEMPT_EPOCHS = new ConcurrentHashMap<>();
+    private static final Map<String, ResolveHandle> RESOLVING = new ConcurrentHashMap<>();
     // Main-thread only. Keep the approved snapshot for in-process resume, including source
     // addresses that the store deliberately does not persist.
-    private static final Map<String, Batch> ACTIVE_BATCHES = new HashMap<>();
-    private static final Map<String, Batch> PAUSED_BATCHES = new HashMap<>();
+    private static final Map<String, Attempt> ACTIVE_BATCHES = new HashMap<>();
+    private static final Map<String, Attempt> PAUSED_BATCHES = new HashMap<>();
     private static final ExecutorService PREPARE_EXECUTOR = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "offline-series-prepare");
         thread.setDaemon(true);
@@ -78,11 +84,12 @@ public final class OfflineSeriesDownloads {
     });
 
     /**
-     * Exactly one resolver task may run. The running flag is cleared only by the resolver task
-     * itself, so a timed-out job that ignores interruption rejects every later episode instead of
-     * letting a queue build up behind it.
+     * Exactly one resolver task may run. The owner is cleared only by the resolver task itself, so
+     * a timed-out job that ignores interruption rejects every later episode instead of letting a
+     * queue build up behind it. The owner's epoch lets a resumed group wait briefly for its own
+     * invalidated request to unwind instead of permanently blocking the new attempt.
      */
-    private static final AtomicBoolean RESOLVER_RUNNING = new AtomicBoolean();
+    private static final AtomicReference<ResolveOwner> RESOLVER_OWNER = new AtomicReference<>();
     private static final ExecutorService RESOLVER_EXECUTOR = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "offline-series-resolve");
         thread.setDaemon(true);
@@ -113,7 +120,7 @@ public final class OfflineSeriesDownloads {
         Map<String, Long> removals = OfflineDownloads.captureRemovalEpochs(ids(batch));
         save(store, series(batch, initialStates(downloads, batch), removals), batch);
         if (isPaused(store, key)) {
-            PAUSED_BATCHES.merge(key, batch, OfflineSeriesDownloads::mergeBatches);
+            PAUSED_BATCHES.merge(key, attempt(key, batch), OfflineSeriesDownloads::mergeAttempts);
             return true;
         }
         return submit(context, key, batch);
@@ -167,10 +174,13 @@ public final class OfflineSeriesDownloads {
         if (key.isEmpty()) return;
         OfflineSeriesStore store = store(context);
         boolean known = store != null && store.hasSeries(key);
+        // Invalidate before changing the durable flag so an in-flight resolve or media3 handoff
+        // cannot slip through between the pause write and the epoch check.
+        invalidateAttempt(key);
         List<String> ids = known ? groupIds(store, key) : legacyIds(key, episodeIds);
         if (known) {
             store.setPaused(key, true);
-            Batch active = ACTIVE_BATCHES.get(key);
+            Attempt active = ACTIVE_BATCHES.get(key);
             if (active != null) PAUSED_BATCHES.put(key, active);
         }
         OfflineDownloads downloads = downloads(context);
@@ -216,7 +226,8 @@ public final class OfflineSeriesDownloads {
             }
         }
         if (groupPaused) downloads.startResumedSeries();
-        Batch paused = PAUSED_BATCHES.remove(key);
+        Attempt pausedAttempt = PAUSED_BATCHES.remove(key);
+        Batch paused = pausedAttempt == null ? null : pausedAttempt.batch();
         if (pending.isEmpty()) return;
         Batch batch = storedBatch(store, key, pending);
         Batch retained = selectEpisodes(paused, pending);
@@ -390,30 +401,35 @@ public final class OfflineSeriesDownloads {
     }
 
     private static boolean submit(Context context, String key, Batch batch) {
+        return submit(context, key, attempt(key, batch));
+    }
+
+    private static boolean submit(Context context, String key, Attempt attempt) {
+        Batch batch = attempt.batch();
         if (!PREPARING.add(key)) {
             // A pause/resume can arrive while a worker is finishing. Run the newer request after
             // the current worker so an approved episode cannot be stranded.
-            RERUN.merge(key, batch, OfflineSeriesDownloads::mergeBatches);
+            RERUN.merge(key, attempt, OfflineSeriesDownloads::mergeAttempts);
             return false;
         }
-        ACTIVE_BATCHES.put(key, batch);
+        ACTIVE_BATCHES.put(key, attempt);
         Context app = context.getApplicationContext();
         Context target = app == null ? context : app;
         Map<String, Long> removals = OfflineDownloads.captureRemovalEpochs(ids(batch));
         try {
             PREPARE_EXECUTOR.execute(() -> {
                 try {
-                    run(target, batch, removals);
+                    run(target, attempt, removals);
                 } catch (Throwable ignored) {
                     // A single batch must not stop the preparation thread for later batches.
                 } finally {
                     MAIN.post(() -> {
                         ACTIVE_BATCHES.remove(key);
                         PREPARING.remove(key);
-                        Batch next = RERUN.remove(key);
+                        Attempt next = RERUN.remove(key);
                         if (next != null) {
                             if (isPaused(store(target), key)) {
-                                PAUSED_BATCHES.merge(key, next, OfflineSeriesDownloads::mergeBatches);
+                                PAUSED_BATCHES.merge(key, next, OfflineSeriesDownloads::mergeAttempts);
                             } else {
                                 submit(target, key, next);
                             }
@@ -458,7 +474,15 @@ public final class OfflineSeriesDownloads {
                 second.builtin(), second.useParse(), new ArrayList<>(episodes.values()), second.site());
     }
 
-    private static void run(Context context, Batch batch, Map<String, Long> removals) {
+    private static Attempt mergeAttempts(Attempt first, Attempt second) {
+        if (first == null) return second;
+        if (second == null) return first;
+        return new Attempt(mergeBatches(first.batch(), second.batch()), Math.max(first.epoch(), second.epoch()));
+    }
+
+    private static void run(Context context, Attempt attempt, Map<String, Long> removals) {
+        Batch batch = attempt.batch();
+        String groupId = batch.id();
         OfflineSeriesStore store = null;
         try {
             store = new OfflineSeriesStore(context);
@@ -474,110 +498,128 @@ public final class OfflineSeriesDownloads {
             // Every episode below is recorded as failed.
         }
 
+        if (invalidated(groupId, attempt.epoch())) return;
         if (downloads == null) {
-            if (isPaused(store, batch.id())) return;
+            if (isPaused(store, groupId)) return;
             for (Episode episode : batch.episodes()) {
-                if (isPaused(store, batch.id())) break;
+                if (isPaused(store, groupId) || invalidated(groupId, attempt.epoch())) break;
                 String id = episode.target().getId();
-                if (isRemoved(store, batch.id(), id)) continue;
-                update(store, batch.id(), id, OfflineSeriesStore.State.FAILED,
+                if (isRemoved(store, groupId, id)) continue;
+                update(store, groupId, id, OfflineSeriesStore.State.FAILED,
                         OfflineSeriesStore.Reason.PREPARATION_FAILED);
             }
             return;
         }
 
         for (Episode episode : batch.episodes()) {
-            if (isPaused(store, batch.id())) break;
+            if (isPaused(store, groupId) || invalidated(groupId, attempt.epoch())) break;
             String id = episode.target().getId();
             try {
-                if (isRemoved(store, batch.id(), id) || downloads.isRemoved(id)) continue;
+                if (isRemoved(store, groupId, id) || downloads.isRemoved(id)) continue;
                 if (removed(removals, id)) {
-                    update(store, batch.id(), id, OfflineSeriesStore.State.PENDING);
+                    update(store, groupId, id, OfflineSeriesStore.State.PENDING);
                     continue;
                 }
                 int state = requestState(downloads, id);
                 if (state == OfflineDownloads.SERIES_REUSABLE) {
-                    update(store, batch.id(), id, OfflineSeriesStore.State.QUEUED);
+                    update(store, groupId, id, OfflineSeriesStore.State.QUEUED);
                     continue;
                 }
                 if (state == OfflineDownloads.SERIES_BUSY || state == OfflineDownloads.SERIES_REMOVING) {
                     state = settle(downloads, id);
                     if (removed(removals, id)) {
-                        update(store, batch.id(), id, OfflineSeriesStore.State.PENDING);
+                        update(store, groupId, id, OfflineSeriesStore.State.PENDING);
                         continue;
                     }
                     if (state == OfflineDownloads.SERIES_REUSABLE) {
-                        update(store, batch.id(), id, OfflineSeriesStore.State.QUEUED);
+                        update(store, groupId, id, OfflineSeriesStore.State.QUEUED);
                         continue;
                     }
                     if (state == OfflineDownloads.SERIES_BUSY || state == OfflineDownloads.SERIES_REMOVING) {
                         // Still owned by another operation: leave it retry-ready, not queued.
-                        update(store, batch.id(), id, OfflineSeriesStore.State.PENDING);
+                        update(store, groupId, id, OfflineSeriesStore.State.PENDING);
                         continue;
                     }
                 }
-                if (isPaused(store, batch.id())) break;
+                if (isPaused(store, groupId) || invalidated(groupId, attempt.epoch())) break;
                 if (!onMain(() -> OfflineSeriesResolver.matchesSource(batch))) {
-                    recordResolutionIssue(store, batch.id(), id, OfflineSeriesStore.Reason.SOURCE_CHANGED);
+                    recordResolutionIssue(store, groupId, id, OfflineSeriesStore.Reason.SOURCE_CHANGED);
                     continue;
                 }
 
                 OfflineSeriesResolver.Resolution resolution;
                 try {
-                    resolution = resolve(batch, episode);
+                    resolution = resolve(batch, episode, attempt.epoch());
+                } catch (AttemptInvalidatedException e) {
+                    if (!removed(removals, id)) update(store, groupId, id, OfflineSeriesStore.State.PENDING);
+                    break;
                 } catch (Exception e) {
-                    if (isPaused(store, batch.id())) break;
-                    update(store, batch.id(), id, removed(removals, id)
+                    if (invalidated(groupId, attempt.epoch())) {
+                        if (!removed(removals, id)) update(store, groupId, id, OfflineSeriesStore.State.PENDING);
+                        break;
+                    }
+                    if (isPaused(store, groupId)) break;
+                    update(store, groupId, id, removed(removals, id)
                             ? OfflineSeriesStore.State.PENDING
                             : OfflineSeriesStore.State.FAILED,
                             removed(removals, id) ? null : OfflineSeriesStore.Reason.RESOLUTION_FAILED);
                     continue;
                 }
                 if (removed(removals, id)) {
-                    update(store, batch.id(), id, OfflineSeriesStore.State.PENDING);
+                    update(store, groupId, id, OfflineSeriesStore.State.PENDING);
                     continue;
                 }
-                if (isPaused(store, batch.id())) break;
+                if (isPaused(store, groupId) || invalidated(groupId, attempt.epoch())) {
+                    update(store, groupId, id, OfflineSeriesStore.State.PENDING);
+                    break;
+                }
                 if (!onMain(() -> OfflineSeriesResolver.matchesSource(batch))) {
-                    recordResolutionIssue(store, batch.id(), id, OfflineSeriesStore.Reason.SOURCE_CHANGED);
+                    recordResolutionIssue(store, groupId, id, OfflineSeriesStore.Reason.SOURCE_CHANGED);
                     continue;
                 }
                 VodDownloadPlan plan = resolution.plan();
                 if (plan == null || plan.getRejection() != null) {
-                    recordResolutionIssue(store, batch.id(), id, resolution.reason());
+                    recordResolutionIssue(store, groupId, id, resolution.reason());
                     continue;
                 }
                 if (plan.getTarget() == null || !id.equals(plan.getTarget().getId())) {
-                    update(store, batch.id(), id, OfflineSeriesStore.State.SKIPPED, OfflineSeriesStore.Reason.TARGET_CHANGED);
+                    update(store, groupId, id, OfflineSeriesStore.State.SKIPPED, OfflineSeriesStore.Reason.TARGET_CHANGED);
                     continue;
                 }
 
-                Exception error = enqueue(downloads, store, batch, id, episode, plan, removalEpoch(removals, id));
+                Exception error = enqueue(downloads, store, attempt, id, episode, plan, removalEpoch(removals, id));
                 if (removed(removals, id)) {
-                    update(store, batch.id(), id, OfflineSeriesStore.State.PENDING);
+                    update(store, groupId, id, OfflineSeriesStore.State.PENDING);
                     continue;
                 }
-                if (isPaused(store, batch.id())) break;
+                if (isPaused(store, groupId) || invalidated(groupId, attempt.epoch())) {
+                    update(store, groupId, id, OfflineSeriesStore.State.PENDING);
+                    break;
+                }
                 if (error != null) {
                     if (isPreparationCancelled(error)) {
                         // Pause/cancel is not a source or preparation failure. Leave it retry-ready
                         // for the queued rerun instead of showing a failure reason.
-                        update(store, batch.id(), id, OfflineSeriesStore.State.PENDING);
+                        update(store, groupId, id, OfflineSeriesStore.State.PENDING);
                     } else {
-                        update(store, batch.id(), id, OfflineSeriesStore.State.FAILED,
+                        update(store, groupId, id, OfflineSeriesStore.State.FAILED,
                                 OfflineSeriesStore.Reason.PREPARATION_FAILED);
                     }
                     continue;
                 }
                 int after = requestState(downloads, id);
                 if (after != OfflineDownloads.SERIES_FAILED) {
-                    update(store, batch.id(), id, after == OfflineDownloads.SERIES_REUSABLE
+                    update(store, groupId, id, after == OfflineDownloads.SERIES_REUSABLE
                             ? OfflineSeriesStore.State.QUEUED
                             : OfflineSeriesStore.State.PENDING);
                 }
             } catch (Exception e) {
-                if (isPaused(store, batch.id())) break;
-                update(store, batch.id(), id, removed(removals, id)
+                if (invalidated(groupId, attempt.epoch())) {
+                    if (!removed(removals, id)) update(store, groupId, id, OfflineSeriesStore.State.PENDING);
+                    break;
+                }
+                if (isPaused(store, groupId)) break;
+                update(store, groupId, id, removed(removals, id)
                         ? OfflineSeriesStore.State.PENDING
                         : OfflineSeriesStore.State.FAILED,
                         removed(removals, id) ? null : OfflineSeriesStore.Reason.PREPARATION_FAILED);
@@ -707,6 +749,42 @@ public final class OfflineSeriesDownloads {
         }
     }
 
+    private static Attempt attempt(String key, Batch batch) {
+        return new Attempt(batch, epoch(key));
+    }
+
+    private static long epoch(String key) {
+        Long value = ATTEMPT_EPOCHS.get(key);
+        return value == null ? 0L : value;
+    }
+
+    private static boolean valid(String key, long epoch) {
+        return epoch(key) == epoch;
+    }
+
+    private static boolean invalidated(String key, long epoch) {
+        return !valid(key, epoch);
+    }
+
+    /** Pauses invalidate only the currently started attempts; a later resume captures a new epoch. */
+    private static void invalidateAttempt(String key) {
+        ATTEMPT_EPOCHS.merge(key, 1L, Long::sum);
+        ResolveHandle handle = RESOLVING.get(key);
+        if (handle != null && invalidated(key, handle.epoch())) {
+            if (RESOLVING.remove(key, handle)) handle.future().cancel(true);
+        }
+    }
+
+    private static boolean attemptStopped(@Nullable OfflineSeriesStore store, Attempt attempt) {
+        try {
+            if (isPaused(store, attempt.batch().id())) return true;
+            if (invalidated(attempt.batch().id(), attempt.epoch())) return true;
+            return !OfflineSeriesResolver.matchesSource(attempt.batch());
+        } catch (RuntimeException ignored) {
+            return true;
+        }
+    }
+
     private static boolean isRemoved(@Nullable OfflineSeriesStore store, String groupId, String episodeId) {
         if (store == null) return false;
         try {
@@ -799,60 +877,108 @@ public final class OfflineSeriesDownloads {
         return onMain(() -> downloads.seriesState(id));
     }
 
-    private static OfflineSeriesResolver.Resolution resolve(Batch batch, Episode episode) throws Exception {
-        if (RESOLVER_RUNNING.get()) {
-            // A previously timed-out job is still running; do not queue more full timeouts.
-            throw new IOException("Series episode resolution is still busy");
-        }
+    private static OfflineSeriesResolver.Resolution resolve(Batch batch, Episode episode, long epoch) throws Exception {
+        String key = batch.id();
+        if (invalidated(key, epoch)) throw new AttemptInvalidatedException();
+        awaitStaleResolver(key, epoch);
+        if (invalidated(key, epoch)) throw new AttemptInvalidatedException();
+
         Future<OfflineSeriesResolver.Resolution> future;
         try {
             future = RESOLVER_EXECUTOR.submit(() -> {
-                if (!RESOLVER_RUNNING.compareAndSet(false, true)) {
+                ResolveOwner owner = new ResolveOwner(key, epoch);
+                if (!RESOLVER_OWNER.compareAndSet(null, owner)) {
                     throw new IOException("Series episode resolution is still busy");
                 }
                 try {
+                    if (invalidated(key, epoch)) throw new AttemptInvalidatedException();
                     return OfflineSeriesResolver.resolve(batch, episode);
                 } finally {
-                    RESOLVER_RUNNING.set(false);
+                    RESOLVER_OWNER.compareAndSet(owner, null);
                 }
             });
         } catch (RuntimeException e) {
             throw new IOException("Series episode resolution is unavailable", e);
         }
+        ResolveHandle handle = new ResolveHandle(key, epoch, future);
+        RESOLVING.put(key, handle);
         try {
-            return future.get(RESOLVE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            // A pause may have arrived between the submission and this registration.
+            if (invalidated(key, epoch)) {
+                future.cancel(true);
+                throw new AttemptInvalidatedException();
+            }
+            OfflineSeriesResolver.Resolution resolution = future.get(RESOLVE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+            if (invalidated(key, epoch)) throw new AttemptInvalidatedException();
+            return resolution;
         } catch (TimeoutException e) {
             future.cancel(true);
+            if (invalidated(key, epoch)) throw new AttemptInvalidatedException();
             throw new IOException("Series episode resolution timed out", e);
         } catch (InterruptedException e) {
             future.cancel(true);
             Thread.currentThread().interrupt();
+            if (invalidated(key, epoch)) throw new AttemptInvalidatedException();
             throw new IOException("Series episode resolution interrupted", e);
+        } catch (CancellationException e) {
+            if (invalidated(key, epoch)) throw new AttemptInvalidatedException();
+            throw new IOException("Series episode resolution cancelled", e);
         } catch (ExecutionException e) {
             Throwable cause = e.getCause();
+            if (cause instanceof AttemptInvalidatedException) throw (AttemptInvalidatedException) cause;
+            if (invalidated(key, epoch)) throw new AttemptInvalidatedException();
             if (cause instanceof Exception) throw (Exception) cause;
             throw new IOException("Series episode resolution failed", cause);
+        } finally {
+            RESOLVING.remove(key, handle);
         }
     }
 
-    private static Exception enqueue(OfflineDownloads downloads, @Nullable OfflineSeriesStore store, Batch batch,
+    /**
+     * A resumed group may find its own previously cancelled resolver still unwinding. Wait a
+     * short bounded time for that stale owner only; a different group or a valid owner still
+     * means the single resolver is busy and the episode is retryable.
+     */
+    private static void awaitStaleResolver(String key, long epoch) throws Exception {
+        ResolveOwner owner = RESOLVER_OWNER.get();
+        if (owner == null) return;
+        if (!owner.groupId().equals(key) || valid(key, owner.epoch())) {
+            throw new IOException("Series episode resolution is still busy");
+        }
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(RESOLVE_CANCEL_WAIT_MS);
+        while (RESOLVER_OWNER.get() == owner) {
+            if (invalidated(key, epoch)) throw new AttemptInvalidatedException();
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) break;
+            TimeUnit.NANOSECONDS.sleep(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(20)));
+        }
+        if (RESOLVER_OWNER.get() != null) {
+            throw new IOException("Series episode resolution is still busy");
+        }
+    }
+
+    private static Exception enqueue(OfflineDownloads downloads, @Nullable OfflineSeriesStore store, Attempt attempt,
                                      String id, Episode episode, VodDownloadPlan plan, long removalEpoch) throws Exception {
+        Batch batch = attempt.batch();
         if (OfflineDownloads.removalChanged(id, removalEpoch)) return null;
-        if (isPaused(store, batch.id())) return null;
+        if (isPaused(store, batch.id()) || invalidated(batch.id(), attempt.epoch())) return null;
         CountDownLatch settled = new CountDownLatch(1);
         AtomicReference<Exception> error = new AtomicReference<>();
         ConsumerCallback callback = new ConsumerCallback(settled, error);
-        BooleanSupplier paused = () -> isPaused(store, batch.id());
-        boolean started = onMain(() -> {
-            if (OfflineDownloads.removalChanged(id, removalEpoch)) return false;
-            if (paused.getAsBoolean()) return false;
-            if (!OfflineSeriesResolver.matchesSource(batch)) throw new IOException("Download source changed");
-            downloads.enqueueSeries(id, episode.target().getDisplayTitle(), plan.getUri(), plan.getMimeType(),
-                    plan.getHeaders(), callback, removalEpoch, paused);
-            return true;
-        });
-        if (!started) return null;
-        if (!settled.await(ENQUEUE_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+        AtomicBoolean abandoned = new AtomicBoolean();
+        // Keep the same invalidation checks through the final Media3 handoff, including a deferred add.
+        BooleanSupplier stopped = () -> abandoned.get() || OfflineDownloads.removalChanged(id, removalEpoch)
+                || attemptStopped(store, attempt);
+        try {
+            boolean started = onMain(() -> {
+                if (stopped.getAsBoolean()) return false;
+                downloads.enqueueSeries(id, episode.target().getDisplayTitle(), plan.getUri(), plan.getMimeType(),
+                        plan.getHeaders(), callback, removalEpoch, stopped);
+                return true;
+            });
+            if (!started) return null;
+            if (settled.await(ENQUEUE_TIMEOUT_MS, TimeUnit.MILLISECONDS)) return error.get();
+            abandoned.set(true);
             try {
                 onMain(() -> {
                     downloads.cancelSeriesPrepare(id);
@@ -862,8 +988,10 @@ public final class OfflineSeriesDownloads {
                 // The prepare is already gone or the main thread is unavailable.
             }
             return new IOException("Download preparation timed out");
+        } catch (Exception e) {
+            abandoned.set(true);
+            throw e;
         }
-        return error.get();
     }
 
     private static void recordResolutionIssue(@Nullable OfflineSeriesStore store, String groupId,
@@ -928,6 +1056,24 @@ public final class OfflineSeriesDownloads {
         }
     }
 
+    /** One submitted batch plus the pause epoch it was started under. */
+    private record Attempt(Batch batch, long epoch) {
+    }
+
+    private record ResolveOwner(String groupId, long epoch) {
+    }
+
+    private record ResolveHandle(String groupId, long epoch, Future<?> future) {
+    }
+
+    /** A pause invalidated the attempt while its resolve was running. This is not retryable. */
+    private static final class AttemptInvalidatedException extends IOException {
+
+        private AttemptInvalidatedException() {
+            super("Series download attempt was invalidated");
+        }
+    }
+
     private static final class ConsumerCallback implements java.util.function.Consumer<Exception> {
         private final CountDownLatch settled;
         private final AtomicReference<Exception> error;
@@ -968,7 +1114,7 @@ public final class OfflineSeriesDownloads {
         }
 
         public Batch {
-            id = Objects.requireNonNull(id, "id");
+            id = Objects.requireNonNull(id, "id").trim();
             title = title == null ? "" : title;
             subscriptionUrl = subscriptionUrl == null ? "" : subscriptionUrl;
             siteKey = siteKey == null ? "" : siteKey;

@@ -53,42 +53,41 @@ public final class TypeOneParse {
         } catch (RuntimeException e) {
             throw new IOException("Invalid parse request");
         }
-        CompletableFuture<Response> future = new CompletableFuture<>();
-        Response response = null;
+        CompletableFuture<Resolved> future = new CompletableFuture<>();
         try {
             call.enqueue(new Callback() {
                 @Override
                 public void onFailure(Call call, IOException e) {
-                    future.completeExceptionally(e);
+                    future.completeExceptionally(new IOException("Parse request failed"));
                 }
 
                 @Override
                 public void onResponse(Call call, Response value) {
-                    if (!future.complete(value)) value.close();
+                    Resolved resolved;
+                    try (Response response = value) {
+                        if (future.isDone()) return;
+                        if (!response.isSuccessful()) throw new IOException("Parse request failed");
+                        ResponseBody body = response.body();
+                        if (body == null) throw new IOException("Empty parse response");
+                        resolved = readJson(body.string(), headers);
+                        if (resolved == null) throw new IOException("Empty parse result");
+                    } catch (IOException | RuntimeException e) {
+                        future.completeExceptionally(new IOException("Invalid parse response"));
+                        return;
+                    }
+                    future.complete(resolved);
                 }
             });
-            try {
-                response = future.get(Constant.TIMEOUT_PARSE_DEF, TimeUnit.MILLISECONDS);
-            } catch (TimeoutException e) {
-                discard(future, call);
-                throw new IOException("Parse request timed out");
-            } catch (InterruptedException e) {
-                discard(future, call);
-                throw e;
-            } catch (ExecutionException e) {
-                discard(future, call);
-                Throwable cause = e.getCause();
-                if (cause instanceof IOException error) throw error;
-                throw new IOException("Parse request failed");
-            }
-            if (!response.isSuccessful()) throw new IOException("Parse request failed");
-            ResponseBody body = response.body();
-            if (body == null) throw new IOException("Empty parse response");
-            Resolved resolved = readJson(body.string(), headers);
-            if (resolved == null) throw new IOException("Empty parse result");
-            return resolved;
+            // Wait for the entire response, not only the headers. Interrupting this wait cancels
+            // the HTTP call even if the response body has started but has not finished.
+            return future.get(Constant.TIMEOUT_PARSE_DEF, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            throw new IOException("Parse request timed out");
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof IOException error) throw error;
+            throw new IOException("Parse request failed");
         } finally {
-            if (response != null) response.close();
+            future.cancel(true);
             call.cancel();
         }
     }
@@ -137,11 +136,4 @@ public final class TypeOneParse {
         }
     }
 
-    private static void discard(CompletableFuture<Response> future, Call call) {
-        call.cancel();
-        future.whenComplete((response, error) -> {
-            if (response != null) response.close();
-        });
-        future.cancel(true);
-    }
 }

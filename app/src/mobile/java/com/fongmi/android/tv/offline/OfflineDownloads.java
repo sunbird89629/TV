@@ -617,10 +617,11 @@ public final class OfflineDownloads {
             if (previous != null || clearing.contains(request.id)) {
                 // An add or a removal/sweep is already in flight for this id. Keep only the
                 // latest desired request; it is added after the current operation is settled.
-                Pending next = new Pending(request, callback);
+                // A series request keeps its guard and its journal write for that handoff.
+                Pending next = series ? new Pending(request, callback, stop) : new Pending(request, callback);
                 pending.put(request.id, next);
                 notifyPending(previous, null);
-                pendingStore.put(request);
+                if (!next.deferJournal()) pendingStore.put(request);
                 if (previous != null && sameSource(previous.request, request)) {
                     notifyPending(next, null);
                 } else {
@@ -632,10 +633,10 @@ public final class OfflineDownloads {
                 }
                 return;
             }
-            addNew(request, callback);
+            addNew(request, callback, series ? stop : null);
             return;
         }
-        replace(request, callback);
+        replace(request, callback, series ? stop : null);
     }
 
     /** True when another operation owns the id, or a non-failed request already exists. */
@@ -645,12 +646,18 @@ public final class OfflineDownloads {
         return existing != null && existing.state != Download.STATE_FAILED;
     }
 
-    /** Adds a request for an id that has no index row, after sweeping any orphaned prefix. */
-    private void addNew(DownloadRequest request, Consumer<Exception> callback) {
-        Pending next = new Pending(request, callback);
+    /**
+     * Adds a request for an id that has no index row, after sweeping any orphaned prefix.
+     *
+     * <p>For a whole-series request the sweep finishes later on the main thread, so both the
+     * caller's cancellation check and the journal write move to that final handoff: a cancelled
+     * series request must never be restorable from the journal.</p>
+     */
+    private void addNew(DownloadRequest request, Consumer<Exception> callback, @Nullable BooleanSupplier cancelled) {
+        Pending next = new Pending(request, callback, cancelled);
         Pending previous = pending.put(request.id, next);
         notifyPending(previous, null);
-        pendingStore.put(request);
+        if (!next.deferJournal()) pendingStore.put(request);
         clearing.add(request.id);
         sweeper.execute(() -> {
             try {
@@ -682,11 +689,17 @@ public final class OfflineDownloads {
         }
     }
 
-    private void replace(DownloadRequest request, @Nullable Consumer<Exception> callback) {
-        Pending next = new Pending(request, callback);
+    /**
+     * Replaces an existing request: the removal, its sweep and the add all happen asynchronously.
+     *
+     * <p>For a whole-series request the cancellation check and the journal write move to the
+     * guarded main-thread handoff that follows the removal.</p>
+     */
+    private void replace(DownloadRequest request, @Nullable Consumer<Exception> callback, @Nullable BooleanSupplier cancelled) {
+        Pending next = new Pending(request, callback, cancelled);
         Pending previous = pending.put(request.id, next);
         notifyPending(previous, null);
-        pendingStore.put(request);
+        if (!next.deferJournal()) pendingStore.put(request);
         try {
             manager.removeDownload(request.id);
         } catch (RuntimeException e) {
@@ -728,9 +741,23 @@ public final class OfflineDownloads {
             return;
         }
         try {
+            // Series-only: the sweep or removal can outlive the caller's source/pause/epoch
+            // decision, so the same guard runs once more at the exact main-thread handoff to the
+            // manager. A request that already reached the manager is left alone; only this
+            // pending add is dropped. The journal entry is written after the guard, so a restart
+            // cannot replay an invalidated series request.
+            if (current.isCancelled()) {
+                pending.remove(current.request.id);
+                clearing.remove(current.request.id);
+                pendingStore.remove(current.request.id);
+                notifyPending(current, null);
+                return;
+            }
             // The prefix has been swept. Add the latest desired request, even if a newer enqueue
             // superseded the one that triggered this removal.
+            if (current.deferJournal()) pendingStore.put(current.request);
             addDownload(current.request);
+            current.cancelled = null;
             notifyPending(current, null);
         } catch (RuntimeException e) {
             if (pending.remove(current.request.id, current)) {
@@ -751,7 +778,7 @@ public final class OfflineDownloads {
             // An older add is still present while a newer source is desired. Remove it; the
             // removal listener sweeps the prefix and adds the latest request afterwards.
             clearing.add(id);
-            pendingStore.put(desired.request);
+            if (!desired.deferJournal()) pendingStore.put(desired.request);
             manager.removeDownload(id);
             return;
         }
@@ -1006,11 +1033,34 @@ public final class OfflineDownloads {
     private static final class Pending {
         final DownloadRequest request;
         final Consumer<Exception> callback;
+        /**
+         * Series-only final guard, supplied by the whole-series caller. It is consulted once more
+         * at the main-thread manager handoff, after any asynchronous sweep or removal. After
+         * the manager accepts the request, the pending entry uses the normal recovery path.
+         */
+        @Nullable BooleanSupplier cancelled;
         boolean done;
 
         private Pending(DownloadRequest request, @Nullable Consumer<Exception> callback) {
+            this(request, callback, null);
+        }
+
+        private Pending(DownloadRequest request, @Nullable Consumer<Exception> callback, @Nullable BooleanSupplier cancelled) {
             this.request = request;
             this.callback = callback;
+            this.cancelled = cancelled;
+        }
+
+        /**
+         * A series request writes its journal entry only at the guarded handoff, so an invalidated
+         * request cannot be restored and re-added from the journal before that last check.
+         */
+        private boolean deferJournal() {
+            return cancelled != null;
+        }
+
+        private boolean isCancelled() {
+            return cancelled != null && cancelled.getAsBoolean();
         }
     }
 
