@@ -12,6 +12,7 @@ import com.fongmi.android.tv.server.process.Log;
 import com.fongmi.android.tv.server.process.Media;
 import com.fongmi.android.tv.server.process.Ocr;
 import com.fongmi.android.tv.server.process.Parse;
+import com.fongmi.android.tv.server.process.Probe;
 import com.fongmi.android.tv.server.process.Proxy;
 import com.fongmi.android.tv.server.process.Remote;
 import com.fongmi.android.tv.server.process.SpiderTest;
@@ -54,6 +55,7 @@ public class Nano extends NanoHTTPD {
         process.add(new Local());
         process.add(new Log());
         process.add(spiderTest);
+        process.add(new Probe());
         process.add(new Media());
         process.add(new Parse());
         process.add(new Proxy());

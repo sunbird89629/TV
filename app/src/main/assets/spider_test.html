@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>订阅调试台</title>
+<style>
+:root{
+  --bg:#f6f7f9;--panel:#fff;--panel-2:#fbfcfd;--line:#e3e6ea;--line-soft:#eef0f3;
+  --text:#151b23;--text-2:#5b6673;--text-3:#8b96a3;
+  --accent:#2f6df6;--accent-soft:#e8efff;
+  --pass:#15803d;--pass-bg:#e7f6ec;--fail:#b45309;--fail-bg:#fdf3e3;
+  --error:#c0392b;--error-bg:#fdecea;--idle:#6b7280;--idle-bg:#f1f3f5;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;--radius:10px;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0f1216;--panel:#161b22;--panel-2:#1a2029;--line:#262d38;--line-soft:#1f252e;
+  --text:#e6edf3;--text-2:#9aa7b4;--text-3:#6b7887;
+  --accent:#5b8dff;--accent-soft:#1b2740;
+  --pass:#4ade80;--pass-bg:#12251a;--fail:#fbbf24;--fail-bg:#2a2110;
+  --error:#f87171;--error-bg:#2b1616;--idle:#8b96a3;--idle-bg:#1c222b;
+}}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;overflow-x:hidden}
+body{background:var(--bg);color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer}
+code,pre,.mono{font-family:var(--mono)}
+.topbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:10px 18px;background:color-mix(in srgb,var(--panel) 88%,transparent);backdrop-filter:saturate(180%) blur(12px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:650;font-size:15px;min-width:0}
+.brand .mark{width:22px;height:22px;border-radius:6px;background:var(--accent);color:#fff;display:grid;place-items:center;font-size:12px;font-weight:700;flex:0 0 auto}
+.tag{font-size:11px;font-weight:500;color:var(--text-2);background:var(--idle-bg);border:1px solid var(--line);border-radius:999px;padding:2px 9px;white-space:nowrap}
+.spacer{flex:1}
+.conn{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-2);font-family:var(--mono)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--pass);box-shadow:0 0 0 3px var(--pass-bg)}
+.dot.warn{background:var(--fail);box-shadow:0 0 0 3px var(--fail-bg)}
+.layout{display:grid;grid-template-columns:330px minmax(0,1fr);align-items:start}
+.sidebar{border-right:1px solid var(--line);background:var(--panel);height:calc(100vh - 47px);position:sticky;top:47px;display:flex;flex-direction:column;min-height:0}
+.workspace{padding:18px 20px 60px;min-width:0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius)}
+.section-title{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:600;letter-spacing:.3px;color:var(--text-2);text-transform:uppercase;padding:14px 14px 8px}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel-2);border-radius:8px;padding:7px 12px;font-size:13px;font-weight:550;transition:.15s}
+.btn:hover{border-color:var(--text-3)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary:hover{filter:brightness(1.06)}
+.btn.ghost{background:transparent}
+.btn.sm{padding:4px 9px;font-size:12px;border-radius:7px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+input,textarea,select{width:100%;background:var(--panel-2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;color:inherit;outline:none}
+input:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.field{display:flex;flex-direction:column;gap:5px;margin-bottom:10px}
+.field>label{font-size:11px;font-weight:600;color:var(--text-3);letter-spacing:.3px}
+.source{padding:0 14px 14px;border-bottom:1px solid var(--line-soft)}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-bottom:10px}
+.seg button{flex:1;border:0;background:var(--panel-2);padding:7px 0;font-size:12.5px;font-weight:550;color:var(--text-2)}
+.seg button[aria-selected="true"]{background:var(--accent-soft);color:var(--accent)}
+.hint{font-size:11.5px;color:var(--text-3);margin-top:6px;line-height:1.45}
+.sites{flex:1;overflow:auto;min-height:0;padding-bottom:14px}
+.site{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;align-items:center;padding:9px 14px;cursor:pointer;border-left:2px solid transparent}
+.site:hover{background:var(--panel-2)}
+.site[aria-selected="true"]{background:var(--accent-soft);border-left-color:var(--accent)}
+.site .name{font-size:13.5px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.site .key{font-size:11px;color:var(--text-3);font-family:var(--mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.badge{font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;border:1px solid transparent;white-space:nowrap}
+.badge.t3{background:var(--accent-soft);color:var(--accent);border-color:color-mix(in srgb,var(--accent) 30%,transparent)}
+.badge.t1{background:var(--idle-bg);color:var(--text-2);border-color:var(--line)}
+.badge.t0{background:var(--fail-bg);color:var(--fail)}
+.st{font-size:11.5px;font-weight:650;padding:2px 9px;border-radius:999px;white-space:nowrap}
+.st.pass{background:var(--pass-bg);color:var(--pass)}
+.st.fail{background:var(--fail-bg);color:var(--fail)}
+.st.error{background:var(--error-bg);color:var(--error)}
+.st.empty{background:var(--idle-bg);color:var(--idle)}
+.st.idle{background:var(--idle-bg);color:var(--text-3)}
+.st.running{background:var(--accent-soft);color:var(--accent)}
+.st.skip{background:var(--idle-bg);color:var(--text-3)}
+.sitehead{padding:16px 18px;margin-bottom:14px}
+.sitehead .titlerow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.sitehead h2{margin:0;font-size:17px;font-weight:650}
+.sitepath{font-family:var(--mono);font-size:11.5px;color:var(--text-3);word-break:break-all}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 14px;margin-top:10px}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;padding-top:14px;border-top:1px solid var(--line-soft)}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin-bottom:14px}
+.tabs button{border:0;background:transparent;padding:9px 14px;font-size:13.5px;font-weight:550;color:var(--text-2);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button[aria-selected="true"]{color:var(--accent);border-bottom-color:var(--accent)}
+.methods{overflow:hidden}
+.method{display:grid;grid-template-columns:190px minmax(0,1fr) auto auto;gap:12px;align-items:center;padding:11px 16px;border-bottom:1px solid var(--line-soft);cursor:pointer}
+.method:last-child{border-bottom:0}
+.method .m-name{font-family:var(--mono);font-size:12.5px;font-weight:600}
+.method .m-args{font-family:var(--mono);font-size:11.5px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.method .m-meta{font-family:var(--mono);font-size:11.5px;color:var(--text-3);text-align:right;min-width:64px}
+.method.expanded{background:var(--panel-2)}
+.detail{border-bottom:1px solid var(--line-soft);padding:0 16px 14px;background:var(--panel-2)}
+.detail .dl{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px;font-size:11.5px;color:var(--text-3);font-family:var(--mono)}
+pre.pane{margin:0;padding:12px 14px;background:var(--panel);border:1px solid var(--line);border-radius:8px;font-size:12px;line-height:1.55;overflow:auto;max-height:320px;white-space:pre-wrap;word-break:break-word}
+pre.pane.err{background:var(--error-bg);border-color:color-mix(in srgb,var(--error) 30%,transparent);color:var(--error)}
+.reqs{margin-top:10px;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.reqs .h{font-size:11px;font-weight:600;color:var(--text-3);padding:6px 10px;background:var(--panel);border-bottom:1px solid var(--line-soft)}
+.req{display:grid;grid-template-columns:52px minmax(0,1fr) 48px 56px;gap:8px;padding:5px 10px;font-family:var(--mono);font-size:11.5px;color:var(--text-2);background:var(--panel)}
+.req+.req{border-top:1px solid var(--line-soft)}
+.req .u{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.editor-wrap{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:14px}
+.editor{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:var(--panel)}
+.editor .bar{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel-2);font-size:12px;color:var(--text-2);font-family:var(--mono);flex-wrap:wrap}
+.editor textarea{border:0;border-radius:0;background:transparent;padding:12px 14px;min-height:420px;resize:vertical;font-family:var(--mono);font-size:12.5px;line-height:1.6}
+.versions{padding:0;max-height:520px;overflow:auto}
+.ver{padding:10px 12px;border-bottom:1px solid var(--line-soft);font-size:12px;cursor:pointer}
+.ver .t{font-family:var(--mono);color:var(--text-2)}
+.ver .s{color:var(--text-3);font-size:11px;margin-top:2px}
+.ver.current{background:var(--accent-soft)}
+.export{display:flex;flex-direction:column;gap:10px;padding:16px 18px}
+.toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,14px);z-index:60;background:var(--text);color:var(--bg);padding:9px 16px;border-radius:999px;font-size:12.5px;font-weight:550;opacity:0;pointer-events:none;transition:.22s;max-width:90vw;text-align:center}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.empty-note{padding:26px 18px;color:var(--text-3);font-size:13px;text-align:center}
+@media (max-width:920px){
+  .layout{grid-template-columns:1fr}
+  .sidebar{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);max-height:46vh}
+  .grid2{grid-template-columns:minmax(0,1fr)}
+  .editor-wrap{grid-template-columns:1fr}
+  .method{grid-template-columns:minmax(0,1fr) auto;gap:8px}
+  .method .m-args{grid-column:1/-1;order:3}
+  .workspace{padding:14px 12px 48px}
+  .sitehead{padding:14px}
+  .actions .spacer{display:none}
+  .brand .tag{display:none}
+  .conn{font-size:11px}
+}
+@media (max-width:560px){
+  .topbar{padding:9px 12px;gap:10px}
+  .brand{font-size:14px}
+  .conn{width:100%;font-size:10.5px}
+  .method .m-name{font-size:12px}
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand"><span class="mark">S</span>订阅调试台<span class="tag">只读 · 不写库 · 不动活动订阅</span></div>
+  <div class="spacer"></div>
+  <div class="conn"><span class="dot" id="dot"></span><span id="conn">连接中…</span></div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div class="source">
+      <div class="section-title" style="padding-left:0;padding-right:0">订阅源</div>
+      <div class="seg" role="tablist">
+        <button role="tab" aria-selected="true" data-mode="json" onclick="sourceMode('json')">粘贴 JSON</button>
+        <button role="tab" aria-selected="false" data-mode="url" onclick="sourceMode('url')">填 URL</button>
+      </div>
+      <textarea id="srcJson" rows="4" placeholder="把订阅 JSON 粘到这里" spellcheck="false"></textarea>
+      <input id="srcUrl" placeholder="https://…/tv-box-test.json" spellcheck="false" hidden>
+      <div style="display:flex;gap:8px;margin-top:8px">
+        <button class="btn primary sm" style="flex:1" id="btnParse" onclick="parseSource()">解析</button>
+      </div>
+      <p class="hint">只在点「解析」时读一次，结果留在此页内存。不写数据库，不改活动订阅。</p>
+    </div>
+    <div class="section-title">站点 <span class="tag" id="siteCount" style="text-transform:none;letter-spacing:0">—</span></div>
+    <div style="padding:0 14px 10px"><input id="filter" placeholder="过滤 key / 名称 / api" oninput="renderSites(this.value)"></div>
+    <div class="sites" id="sites"><p class="empty-note">先解析一个订阅</p></div>
+  </aside>
+
+  <section class="workspace">
+    <div class="card sitehead" id="sitehead">
+      <div class="empty-note">还没有选中站点</div>
+    </div>
+
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true" onclick="tab('run',this)">运行</button>
+      <button role="tab" aria-selected="false" onclick="tab('code',this)">代码 <span class="badge t1" id="verBadge" style="margin-left:4px" hidden>v</span></button>
+      <button role="tab" aria-selected="false" onclick="tab('export',this)">导出</button>
+    </div>
+
+    <div id="panel-run">
+      <div class="card methods" id="methods"><p class="empty-note">选中站点后加载爬虫</p></div>
+      <p class="hint">参数顺序与 <span class="mono">/spider-api</span> 一致。<span class="mono">detailContent</span> 要嵌套数组 <span class="mono">[[id]]</span>。</p>
+    </div>
+
+    <div id="panel-code" hidden>
+      <div class="editor-wrap">
+        <div class="editor">
+          <div class="bar">
+            <span id="fileName">未打开文件</span>
+            <div class="spacer" style="flex:1"></div>
+            <button class="btn sm" onclick="pickFile()">App 文件</button>
+            <button class="btn sm" onclick="pullFromUrl()">从 api 拉取</button>
+            <label class="btn sm" style="margin:0">上传<input type="file" id="uploader" hidden onchange="uploadFile(this)"></label>
+          </div>
+          <textarea id="code" spellcheck="false" placeholder="先加载一个爬虫，或从 api / 本机上传拿一份源码"></textarea>
+          <div class="bar" style="border-top:1px solid var(--line);border-bottom:0;justify-content:flex-end;gap:8px">
+            <button class="btn sm ghost" id="btnSave" onclick="saveFile()" disabled>保存为新版本</button>
+            <button class="btn sm primary" id="btnReload" onclick="loadSpider()">重新加载</button>
+          </div>
+        </div>
+        <div class="card versions">
+          <div class="section-title" style="padding:10px 12px">版本历史</div>
+          <div id="versions"><p class="hint" style="padding:0 12px 12px">打开文件后可见</p></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="panel-export" hidden>
+      <div class="card export">
+        <p class="hint" style="margin:0">六方法全绿后才建议导出。这段文字不会自动写进订阅，需要你复制、粘贴、提交。</p>
+        <pre class="pane" id="exportBox">（选中一个站点）</pre>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn" onclick="copyExport()">复制</button>
+          <button class="btn ghost" onclick="checkState()">检查副作用基线</button>
+        </div>
+        <pre class="pane" id="stateBox" hidden></pre>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+'use strict';
+const $ = (s) => document.querySelector(s);
+const state = {mode:'json', sites:[], current:null, session:null, file:null, keyword:'a', steps:[], versions:[]};
+
+/* ---------------- 基础 ---------------- */
+let toastTimer;
+function toast(msg, ms = 2200) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms);
+}
+async function req(url, {method = 'GET', body, headers = {}} = {}) {
+  const init = {method, headers: {...headers}};
+  if (body !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(body); }
+  const response = await fetch(url, init);
+  const text = await response.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = {raw: text}; }
+  if (!response.ok) throw new Error((data && data.error) || `HTTP ${response.status}`);
+  return data;
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/* ---------------- 连接状态 ---------------- */
+async function boot() {
+  try {
+    const device = await req('/device');
+    $('#conn').textContent = `${location.host} · ${device.name || ''}`;
+    $('#dot').classList.remove('warn');
+  } catch (error) {
+    $('#conn').textContent = '服务未响应';
+    $('#dot').classList.add('warn');
+  }
+}
+
+/* ---------------- 订阅解析 ---------------- */
+function sourceMode(mode) {
+  state.mode = mode;
+  document.querySelectorAll('.seg button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === mode)));
+  $('#srcJson').hidden = mode !== 'json';
+  $('#srcUrl').hidden = mode !== 'url';
+}
+async function parseSource() {
+  const body = state.mode === 'url' ? {url: $('#srcUrl').value.trim()} : {json: $('#srcJson').value.trim()};
+  if (state.mode === 'url' && !body.url) return toast('先填订阅地址');
+  if (state.mode === 'json' && !body.json) return toast('先粘贴订阅 JSON');
+  const btn = $('#btnParse'); btn.disabled = true; btn.textContent = '解析中…';
+  try {
+    const data = await req('/probe-api/sites', {method: 'POST', body});
+    state.sites = data.sites || [];
+    $('#siteCount').textContent = `${state.sites.length} 个`;
+    renderSites('');
+    toast(`解析到 ${state.sites.length} 个站点`);
+    const spider = state.sites.find((s) => s.type === 3);
+    if (spider) selectSite(spider.key);
+  } catch (error) {
+    toast(`解析失败：${error.message}`, 4000);
+  } finally {
+    btn.disabled = false; btn.textContent = '解析';
+  }
+}
+
+function renderSites(filter) {
+  const q = String(filter || '').trim().toLowerCase();
+  const list = state.sites.filter((s) => !q || s.key.toLowerCase().includes(q) || String(s.name).toLowerCase().includes(q) || String(s.api).toLowerCase().includes(q));
+  const box = $('#sites');
+  if (!list.length) { box.innerHTML = `<p class="empty-note">${state.sites.length ? '没有匹配的站点' : '先解析一个订阅'}</p>`; return; }
+  box.innerHTML = list.map((s) => `
+    <div class="site" aria-selected="${state.current && state.current.key === s.key}" onclick="selectSite('${esc(s.key)}')">
+      <div class="name">${esc(s.name || s.key)}</div>
+      <span class="badge t${s.type}">type ${s.type}</span>
+      <div class="key">${esc(s.key)} · ${esc(short(s.api))}</div>
+    </div>`).join('');
+}
+
+function selectSite(key) {
+  const site = state.sites.find((s) => s.key === key);
+  if (!site) return;
+  state.current = site;
+  renderSites($('#filter').value);
+  renderHead();
+  renderExport();
+  state.steps = [];
+  $('#methods').innerHTML = `<p class="empty-note">${site.type === 3 ? '点「加载爬虫」开始' : 'CMS 站点用「测可用性」'}</p>`;
+}
+
+function renderHead() {
+  const s = state.current;
+  if (!s) return;
+  const kind = s.type === 3 ? '爬虫' : (s.type === 1 ? 'CMS' : '内置');
+  $('#sitehead').innerHTML = `
+    <div class="titlerow">
+      <h2>${esc(s.name || s.key)}</h2>
+      <span class="badge t${s.type}">type ${s.type} · ${kind}</span>
+      <span class="st ${s.type === 3 ? 'idle' : 'empty'}" id="siteState">未测</span>
+    </div>
+    <div class="sitepath">${esc(s.api)}</div>
+    <div class="grid2">
+      <div class="field" style="margin:0"><label>key</label><input value="${esc(s.key)}" readonly></div>
+      <div class="field" style="margin:0"><label>ext</label><input value="${esc(s.ext)}" readonly></div>
+      <div class="field" style="margin:0;grid-column:1/-1"><label>jar</label><input value="${esc(s.jar || '（空）')}" readonly></div>
+    </div>
+    <div class="actions">
+      ${s.type === 3
+        ? `<button class="btn primary" onclick="loadSpider()">加载爬虫</button>
+           <button class="btn" onclick="runAll()">运行全部</button>
+           <button class="btn ghost" onclick="closeSession()">停止</button>`
+        : `<button class="btn primary" onclick="probeCms()">测可用性</button>`}
+      <div class="spacer" style="flex:1"></div>
+      <button class="btn sm" onclick="tab('export')">导出条目</button>
+    </div>`;
+}
+
+/* ---------------- 爬虫会话 ---------------- */
+async function ensureSession() {
+  if (state.session) return state.session;
+  const created = await req('/spider-api', {method: 'POST', body: {}});
+  state.session = created.session;
+  return state.session;
+}
+async function snapshot() {
+  return req('/spider-api', {headers: {'x-spider-session': state.session}});
+}
+async function waitIdle(timeoutMs = 45000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const s = await snapshot();
+    if (s.state !== 'loading' && s.state !== 'running') return s;
+    await sleep(250);
+  }
+  throw new Error('等待超时');
+}
+async function closeSession() {
+  if (!state.session) return;
+  try { await req('/spider-api', {method: 'DELETE', headers: {'x-spider-session': state.session}}); } catch {}
+  state.session = null;
+  toast('会话已关闭');
+}
+
+async function loadSpider() {
+  const site = state.current;
+  if (!site) return toast('先选一个站点');
+  if (site.type !== 3) return toast('这不是爬虫站');
+  setSiteState('running', '加载中');
+  try {
+    const sid = await ensureSession();
+    const api = state.file ? state.file.path : site.api;
+    await req('/spider-api/load', {method: 'POST', body: {api, ext: site.ext || '', jar: site.jar || ''}, headers: {'x-spider-session': sid}});
+    const s = await waitIdle();
+    if (s.state === 'error') { setSiteState('error', '加载失败'); return showFatal(s.result); }
+    setSiteState('pass', '已加载');
+    toast('加载成功');
+  } catch (error) {
+    setSiteState('error', '加载失败');
+    showFatal(error.message);
+  }
+}
+
+function showFatal(text) {
+  $('#methods').innerHTML = `<div class="detail" style="border:0"><pre class="pane err">${esc(text)}</pre></div>`;
+}
+
+/* ---------------- 运行 ---------------- */
+const STEPS = [
+  {name: 'homeContent', deps: [], args: () => [true]},
+  {name: 'homeVideoContent', deps: [], args: () => []},
+  {name: 'categoryContent', deps: ['homeContent'], args: (v) => [v.homeContent.class?.[0]?.type_id ?? '', '1', false, {}]},
+  {name: 'searchContent', deps: [], args: () => [state.keyword, true, '1']},
+  {name: 'detailContent', deps: ['searchContent'], args: (v) => [[v.searchContent.list?.[0]?.vod_id]]},
+  {name: 'playerContent', deps: ['detailContent'], args: (v) => {
+    const item = v.detailContent.list?.[0] || {};
+    const flag = String(item.vod_play_from || '').split('$$$')[0];
+    const episode = String(item.vod_play_url || '').split('$$$')[0].split('#')[0];
+    const id = episode.includes('$') ? episode.split('$')[1] : episode;
+    return [flag, id, []];
+  }},
+];
+
+async function runAll() {
+  if (!state.session) return toast('先加载爬虫');
+  if (state.current?.type !== 3) return toast('这不是爬虫站');
+  state.steps = STEPS.map((s) => ({name: s.name, st: 'idle', ms: '', ops: 0, out: '', args: ''}));
+  renderMethods();
+  const values = {};
+  for (let i = 0; i < STEPS.length; i++) {
+    const step = STEPS[i];
+    const missing = step.deps.find((d) => !values[d]);
+    if (missing) { update(i, {st: 'skip', out: `依赖 ${missing} 无结果`}); continue; }
+    const args = step.args(values);
+    update(i, {st: 'running', args: JSON.stringify(args)});
+    try {
+      await req('/spider-api/run', {method: 'POST', body: {method: step.name, args}, headers: {'x-spider-session': state.session}});
+      const s = await waitIdle(60000);
+      const ops = countRequests(s.requests);
+      if (s.state === 'error' || s.state === 'timedout') {
+        update(i, {st: 'error', ms: `${s.elapsed} ms`, ops, out: s.result || s.state});
+        continue;
+      }
+      const ms = `${s.elapsed} ms`;
+      let parsed = null;
+      try { parsed = JSON.parse(s.result); } catch {}
+      const verdict = check(step.name, parsed);
+      if (verdict === 'empty') update(i, {st: 'empty', ms, ops, out: s.result});
+      else if (verdict) update(i, {st: 'fail', ms, ops, out: s.result, note: verdict});
+      else { update(i, {st: 'pass', ms, ops, out: s.result}); values[step.name] = parsed; }
+    } catch (error) {
+      update(i, {st: 'error', out: error.message});
+    }
+  }
+  const failed = state.steps.filter((s) => s.st === 'fail' || s.st === 'error').length;
+  setSiteState(failed ? 'fail' : 'pass', failed ? `${failed} 项未过` : '全部通过');
+  toast(failed ? `完成，${failed} 项未过` : '六方法全过');
+}
+
+function countRequests(requests) {
+  if (!requests || typeof requests !== 'object') return 0;
+  try {
+    return Object.values(requests).reduce((sum, v) => sum + (Array.isArray(v) ? v.length : 1), 0);
+  } catch { return 0; }
+}
+
+function check(name, value) {
+  if (name === 'homeContent') {
+    if (!Array.isArray(value?.class) || !value.class.length) return 'class 必须是非空数组';
+    if (!value.class.every((i) => i && i.type_id && i.type_name)) return 'class[] 缺 type_id 或 type_name';
+  }
+  if (name === 'homeVideoContent') return Array.isArray(value?.list) && value.list.length ? null : 'empty';
+  if (name === 'categoryContent' || name === 'searchContent') {
+    if (!Array.isArray(value?.list) || !value.list.length) return 'list 必须是非空数组';
+    if (!value.list.every((i) => i && i.vod_id && i.vod_name)) return 'list[] 缺 vod_id 或 vod_name';
+  }
+  if (name === 'detailContent') {
+    const item = value?.list?.[0];
+    if (!item) return 'list[0] 缺失';
+    if (!item.vod_name) return 'vod_name 为空';
+  }
+  if (name === 'playerContent') {
+    const url = String(value?.url || '');
+    if (!url) return 'url 为空';
+    if (!/^(https?:|webview:\/\/)/.test(url)) return `url 协议可疑：${url.slice(0, 40)}`;
+  }
+  return null;
+}
+
+function update(index, patch) { Object.assign(state.steps[index], patch); renderMethods(); }
+
+function renderMethods() {
+  const box = $('#methods');
+  if (!state.steps.length) { box.innerHTML = `<p class="empty-note">点「运行全部」</p>`; return; }
+  box.innerHTML = state.steps.map((s, i) => {
+    const open = s.open;
+    return `
+    <div class="method ${open ? 'expanded' : ''}" onclick="toggleStep(${i})">
+      <div class="m-name">${s.name}</div>
+      <div class="m-args">${esc(s.args || '')}</div>
+      <span class="st ${s.st}">${label(s.st)}</span>
+      <div class="m-meta">${esc(s.ms || '—')}</div>
+    </div>
+    ${open ? `<div class="detail">
+      <div class="dl"><span>耗时 ${esc(s.ms || '—')}</span><span>请求 ${s.ops || 0} 次</span>${s.note ? `<span style="color:var(--fail)">${esc(s.note)}</span>` : ''}</div>
+      <pre class="pane ${s.st === 'error' ? 'err' : ''}">${esc(s.out || '（无返回）')}</pre>
+    </div>` : ''}`;
+  }).join('');
+}
+function toggleStep(i) { state.steps[i].open = !state.steps[i].open; renderMethods(); }
+function label(st) { return {idle: '未跑', running: '运行中', pass: 'pass', fail: 'fail', error: 'error', empty: 'empty', skip: 'skip'}[st] || st; }
+
+function setSiteState(st, text) {
+  const el = $('#siteState');
+  if (!el) return;
+  el.className = `st ${st}`;
+  el.textContent = text;
+}
+
+/* ---------------- CMS ---------------- */
+async function probeCms() {
+  const site = state.current;
+  if (!site) return;
+  const keyword = state.keyword;
+  setSiteState('running', '探测中');
+  try {
+    const data = await req('/probe-api/cms', {method: 'POST', body: {site, keyword}});
+    state.steps = [];
+    const rows = [];
+    for (const [name, item] of Object.entries(data)) {
+      const ok = !item.error;
+      const detail = item.error ? item.error : (name === 'home' ? `${item.class} 个分类 / ${item.list} 条` : `${item.count} 条`);
+      rows.push({name, st: ok ? 'pass' : 'error', ms: `${item.ms} ms`, ops: 0, out: ok ? detail : item.error, args: '', open: true});
+    }
+    state.steps = rows;
+    renderMethods();
+    const bad = rows.some((r) => r.st === 'error');
+    setSiteState(bad ? 'fail' : 'pass', bad ? '不可用' : '可用');
+  } catch (error) {
+    setSiteState('error', '探测失败');
+    showFatal(error.message);
+  }
+}
+
+/* ---------------- 代码 / 文件 ---------------- */
+async function pickFile() {
+  try {
+    const list = await req('/spider-api/files?path=' + encodeURIComponent('/storage/emulated/0/TV'));
+    const files = (list.entries || []).filter((e) => !e.directory && /\.(js|py|jar)$/.test(e.name));
+    if (!files.length) return toast('TV 目录下没有 .js / .py / .jar');
+    const name = prompt('选择文件：\n' + files.map((f) => f.name).join('\n'));
+    const file = files.find((f) => f.name === name) || files[0];
+    const selected = await req('/spider-api/file', {method: 'POST', body: {path: file.path}, headers: {'x-spider-session': await ensureSession()}});
+    state.file = {name: selected.name, path: selected.path};
+    $('#fileName').textContent = selected.name;
+    $('#code').value = selected.text || '';
+    toast(`已打开 ${selected.name}`);
+    loadVersions();
+  } catch (error) {
+    toast(`打开失败：${error.message}`, 4000);
+  }
+}
+
+async function pullFromUrl() {
+  const url = state.current?.api;
+  if (!url) return toast('先选站点');
+  try {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    $('#code').value = await response.text();
+    state.file = null;
+    $('#fileName').textContent = '（来自 api，未保存）';
+    $('#btnSave').disabled = true;
+    toast('已拉取源码，改完点「上传」保存到 App');
+  } catch (error) {
+    toast(`拉取失败：${error.message}（可能被 CORS 挡住，改用下载后上传）`, 4500);
+  }
+}
+
+async function uploadFile(input) {
+  const file = input.files?.[0];
+  if (!file) return;
+  const form = new FormData();
+  form.append('source', file);
+  try {
+    const sid = await ensureSession();
+    const response = await fetch('/spider-api/upload', {method: 'POST', body: form, headers: {'x-spider-session': sid}});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'HTTP ' + response.status);
+    state.file = {name: data.name, path: data.path};
+    $('#fileName').textContent = data.name;
+    $('#code').value = data.text || await file.text();
+    $('#btnSave').disabled = false;
+    toast(`已上传 ${data.name}`);
+    loadVersions();
+  } catch (error) {
+    toast(`上传失败：${error.message}`, 4000);
+  } finally {
+    input.value = '';
+  }
+}
+
+async function saveFile() {
+  if (!state.file) return toast('先打开或上传一个文件');
+  const sid = await ensureSession();
+  try {
+    await req('/spider-api/save', {method: 'POST', body: {text: $('#code').value}, headers: {'x-spider-session': sid}});
+    toast('已保存新版本');
+    loadVersions();
+  } catch (error) {
+    toast(`保存失败：${error.message}`, 4000);
+  }
+}
+
+async function loadVersions() {
+  if (!state.file) return;
+  try {
+    const sid = await ensureSession();
+    const data = await req('/spider-api/versions', {headers: {'x-spider-session': sid}});
+    state.versions = data.versions || [];
+    $('#verBadge').hidden = !state.versions.length;
+    $('#verBadge').textContent = `v${state.versions.length}`;
+    $('#versions').innerHTML = state.versions.length
+      ? state.versions.map((v, i) => `<div class="ver ${i === 0 ? 'current' : ''}" onclick="restore('${esc(v.id)}')">
+          <div class="t">v${state.versions.length - i} · ${esc(String(v.time || '').slice(11, 19))}</div>
+          <div class="s">${v.size || '?'} B ${i === 0 ? '· 当前' : '· 点此恢复'}</div>
+        </div>`).join('')
+      : '<p class="hint" style="padding:0 12px 12px">还没有保存过版本</p>';
+  } catch (error) {
+    $('#versions').innerHTML = `<p class="hint" style="padding:0 12px 12px">${esc(error.message)}</p>`;
+  }
+}
+
+async function restore(id) {
+  if (!state.file) return;
+  const sid = await ensureSession();
+  try {
+    const data = await req('/spider-api/restore', {method: 'POST', body: {path: state.file.path, version: id, id}, headers: {'x-spider-session': sid}});
+    $('#code').value = data.text || '';
+    toast('已恢复该版本');
+    loadVersions();
+  } catch (error) {
+    toast(`恢复失败：${error.message}`, 4000);
+  }
+}
+
+/* ---------------- 导出 / 基线 ---------------- */
+function renderExport() {
+  const s = state.current;
+  if (!s) return;
+  const entry = {key: s.key, name: s.name, type: s.type, api: s.api};
+  if (s.ext) entry.ext = s.ext;
+  if (s.type === 3) { entry.searchable = s.searchable || 1; entry.quickSearch = s.quickSearch || 1; entry.changeable = 0; }
+  $('#exportBox').textContent = JSON.stringify(entry, null, 1);
+}
+function copyExport() {
+  navigator.clipboard?.writeText($('#exportBox').textContent).then(() => toast('已复制'), () => toast('复制失败，请手动选中'));
+}
+async function checkState() {
+  try {
+    const data = await req('/probe-api/state', {method: 'POST', body: {}});
+    const box = $('#stateBox');
+    box.hidden = false;
+    box.textContent = JSON.stringify(data, null, 1);
+  } catch (error) {
+    toast(`基线获取失败：${error.message}`);
+  }
+}
+
+/* ---------------- tabs / 工具 ---------------- */
+function tab(name, el) {
+  $('#panel-run').hidden = name !== 'run';
+  $('#panel-code').hidden = name !== 'code';
+  $('#panel-export').hidden = name !== 'export';
+  document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', b === el ? 'true' : 'false'));
+  if (!el) document.querySelectorAll('.tabs button').forEach((b, i) => b.setAttribute('aria-selected', String(['run', 'code', 'export'][i] === name)));
+}
+function short(url) { return String(url || '').replace(/^https?:\/\//, '').slice(0, 42); }
+function esc(s) { return String(s ?? '').replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c])); }
+
+boot();
+</script>
+</body>
+</html>
