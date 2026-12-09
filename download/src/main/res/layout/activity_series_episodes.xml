@@ -1,0 +1,211 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/offline_white"
+    android:fitsSystemWindows="true"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="56dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp">
+
+        <ImageButton
+            android:id="@+id/series_back"
+            android:layout_width="@dimen/offline_touch"
+            android:layout_height="@dimen/offline_touch"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/downloads_back"
+            android:src="@drawable/offline_ic_back_dark" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:fontFamily="sans-serif-medium"
+            android:text="@string/downloads_series_episodes_title"
+            android:textColor="@color/offline_black"
+            android:textSize="16sp" />
+
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/offline_screen_padding"
+        android:paddingTop="8dp"
+        android:paddingEnd="@dimen/offline_screen_padding"
+        android:paddingBottom="8dp">
+
+        <FrameLayout
+            android:layout_width="64dp"
+            android:layout_height="40dp"
+            android:background="@drawable/offline_bg_thumb">
+
+            <ImageView
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center"
+                android:contentDescription="@null"
+                android:src="@drawable/offline_ic_film" />
+
+        </FrameLayout>
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/series_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:textColor="@color/offline_black"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/series_meta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/offline_secondary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/series_state"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:textColor="@color/offline_secondary"
+                android:textSize="11sp" />
+
+        </LinearLayout>
+
+    </LinearLayout>
+
+    <com.google.android.flexbox.FlexboxLayout
+        android:id="@+id/series_actions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="@dimen/offline_screen_padding"
+        android:paddingEnd="@dimen/offline_screen_padding"
+        app:alignItems="center"
+        app:flexWrap="wrap">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/series_play_all"
+            style="@style/Widget.Offline.PillDark"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginEnd="8dp"
+            android:layout_marginBottom="8dp"
+            android:minHeight="0dp"
+            android:text="@string/downloads_play_all"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/series_pause"
+            style="@style/Widget.Offline.PillDark"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginEnd="8dp"
+            android:layout_marginBottom="8dp"
+            android:minHeight="0dp"
+            android:text="@string/downloads_series_pause" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/series_retry"
+            style="@style/Widget.Offline.PillLight"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginEnd="8dp"
+            android:layout_marginBottom="8dp"
+            android:minHeight="0dp"
+            android:text="@string/downloads_retry_failed"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/series_restore"
+            style="@style/Widget.Offline.PillLight"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginEnd="8dp"
+            android:layout_marginBottom="8dp"
+            android:minHeight="0dp"
+            android:text="@string/downloads_restore_pending"
+            android:visibility="gone" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/series_delete"
+            style="@style/Widget.Offline.PillLight"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginEnd="8dp"
+            android:layout_marginBottom="8dp"
+            android:minHeight="0dp"
+            android:text="@string/downloads_series_delete"
+            android:textColor="@color/offline_red" />
+
+    </com.google.android.flexbox.FlexboxLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="@dimen/offline_screen_padding"
+        android:paddingTop="8dp"
+        android:paddingEnd="@dimen/offline_screen_padding"
+        android:paddingBottom="8dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
+            android:text="@string/downloads_series_episodes_title"
+            android:textColor="@color/offline_secondary"
+            android:textSize="12sp" />
+
+        <Space
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/series_count"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textColor="@color/offline_secondary"
+            android:textSize="12sp" />
+
+    </LinearLayout>
+
+    <ListView
+        android:id="@+id/series_list"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:clipToPadding="false"
+        android:divider="@color/offline_track"
+        android:dividerHeight="1dp"
+        android:listSelector="@android:color/transparent"
+        android:paddingBottom="8dp"
+        android:scrollbars="none" />
+
+</LinearLayout>

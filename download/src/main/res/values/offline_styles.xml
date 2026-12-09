@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <style name="Theme.FongMi.Downloads" parent="Theme.Material3.Light.NoActionBar">
+        <item name="android:windowBackground">@color/offline_white</item>
+        <item name="android:statusBarColor">@color/offline_white</item>
+        <item name="android:navigationBarColor">@color/offline_white</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="colorPrimary">@color/offline_black</item>
+        <item name="colorOnPrimary">@color/offline_white</item>
+        <item name="colorPrimaryContainer">@color/offline_track</item>
+        <item name="colorOnPrimaryContainer">@color/offline_black</item>
+        <item name="colorSurface">@color/offline_white</item>
+        <item name="colorOnSurface">@color/offline_black</item>
+        <item name="colorOnSurfaceVariant">@color/offline_secondary</item>
+        <item name="colorError">@color/offline_red</item>
+        <item name="colorOnError">@color/offline_white</item>
+    </style>
+
+    <style name="TextAppearance.Offline.Title" parent="TextAppearance.Material3.TitleSmall">
+        <item name="android:textSize">14sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">@color/offline_black</item>
+    </style>
+
+    <style name="TextAppearance.Offline.Body" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">@color/offline_secondary</item>
+    </style>
+
+    <style name="TextAppearance.Offline.Status" parent="TextAppearance.Material3.BodySmall">
+        <item name="android:textSize">11sp</item>
+        <item name="android:textColor">@color/offline_secondary</item>
+    </style>
+
+    <style name="Widget.Offline.PillDark" parent="Widget.Material3.Button">
+        <item name="backgroundTint">@color/offline_black</item>
+        <item name="android:textColor">@color/offline_white</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:minHeight">@dimen/offline_button_height</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="cornerRadius">22dp</item>
+        <item name="strokeWidth">0dp</item>
+    </style>
+
+    <style name="Widget.Offline.PillLight" parent="Widget.Material3.Button">
+        <item name="backgroundTint">@color/offline_track</item>
+        <item name="android:textColor">@color/offline_black</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:minHeight">@dimen/offline_button_height</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="cornerRadius">22dp</item>
+        <item name="strokeWidth">0dp</item>
+    </style>
+
+    <style name="Widget.Offline.PillDanger" parent="Widget.Material3.Button">
+        <item name="backgroundTint">@color/offline_red</item>
+        <item name="android:textColor">@color/offline_white</item>
+        <item name="android:textSize">14sp</item>
+        <item name="android:minHeight">@dimen/offline_button_height</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="cornerRadius">22dp</item>
+        <item name="strokeWidth">0dp</item>
+    </style>
+
+</resources>

@@ -8,7 +8,23 @@
 
         <activity
             android:name=".DownloadListActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:theme="@style/Theme.FongMi.Downloads" />
+
+        <activity
+            android:name=".SeriesEpisodesActivity"
+            android:exported="false"
+            android:theme="@style/Theme.FongMi.Downloads" />
+
+        <activity
+            android:name=".VideoDetailActivity"
+            android:exported="false"
+            android:theme="@style/Theme.FongMi.Downloads" />
+
+        <activity
+            android:name=".DownloadSettingsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.FongMi.Downloads" />
 
         <activity
             android:name=".OfflinePlayerActivity"

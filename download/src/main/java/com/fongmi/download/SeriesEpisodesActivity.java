@@ -1,0 +1,827 @@
+package com.fongmi.download;
+
+import android.content.Context;
+import android.content.Intent;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.format.Formatter;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.BaseAdapter;
+import android.widget.ImageView;
+import android.widget.ListView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.annotation.Nullable;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
+import androidx.media3.common.C;
+import androidx.media3.exoplayer.offline.Download;
+import androidx.media3.exoplayer.offline.DownloadCursor;
+import androidx.media3.exoplayer.offline.DownloadManager;
+
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.progressindicator.LinearProgressIndicator;
+
+import java.io.IOException;
+import java.text.NumberFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/** Episodes of one series: per-episode state, pause/resume, retry/restore and removal. */
+public final class SeriesEpisodesActivity extends AppCompatActivity implements DownloadManager.Listener {
+
+    private static final String EXTRA_GROUP_ID = "group_id";
+    private static final Pattern EXPLICIT_NUMBER = Pattern.compile("第\\s*(\\d{1,4})\\s*[集话話期回]");
+    private static final Pattern MARKED_NUMBER = Pattern.compile("(?i)\\b(?:episode|ep|e)\\.?\\s*(\\d{1,4})\\b");
+    private static final Pattern BARE_NUMBER = Pattern.compile("(?<!\\d)(\\d{1,3})(?!\\d)");
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final java.util.concurrent.ExecutorService reader = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final OfflineSeriesStore.Listener seriesListener = this::reload;
+
+    private OfflineDownloads downloads;
+    private OfflineSeriesStore series;
+    private String groupId;
+    private ListView list;
+    private TextView titleView;
+    private TextView metaView;
+    private TextView stateView;
+    private TextView countView;
+    private MaterialButton pauseButton;
+    private MaterialButton playAllButton;
+    private MaterialButton retryButton;
+    private MaterialButton restoreButton;
+    private MaterialButton deleteButton;
+    private EpisodeAdapter adapter;
+    private List<Download> records = Collections.emptyList();
+    private Map<String, Download> recordsById = Collections.emptyMap();
+    private boolean visible;
+    private boolean reading;
+    private boolean refreshPending;
+
+    public static void start(Context context, String groupId) {
+        context.startActivity(new Intent(context, SeriesEpisodesActivity.class)
+                .putExtra(EXTRA_GROUP_ID, groupId));
+    }
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        groupId = getIntent().getStringExtra(EXTRA_GROUP_ID);
+        if (groupId == null) {
+            finish();
+            return;
+        }
+        setContentView(R.layout.activity_series_episodes);
+        findViewById(R.id.series_back).setOnClickListener(view -> finish());
+        titleView = findViewById(R.id.series_title);
+        metaView = findViewById(R.id.series_meta);
+        stateView = findViewById(R.id.series_state);
+        countView = findViewById(R.id.series_count);
+        pauseButton = findViewById(R.id.series_pause);
+        playAllButton = findViewById(R.id.series_play_all);
+        retryButton = findViewById(R.id.series_retry);
+        restoreButton = findViewById(R.id.series_restore);
+        deleteButton = findViewById(R.id.series_delete);
+        list = findViewById(R.id.series_list);
+        adapter = new EpisodeAdapter();
+        list.setAdapter(adapter);
+        try {
+            series = new OfflineSeriesStore(this);
+        } catch (RuntimeException ignored) {
+            series = null;
+        }
+        try {
+            downloads = OfflineDownloads.get(this);
+        } catch (RuntimeException ignored) {
+            downloads = null;
+        }
+        retryButton.setOnClickListener(view -> retryEpisodes(groupId, retryIds()));
+        restoreButton.setOnClickListener(view -> retryEpisodes(groupId, restoreIds()));
+        deleteButton.setOnClickListener(view -> confirmDeleteGroup());
+        pauseButton.setOnClickListener(view -> toggleGroupPause());
+        playAllButton.setOnClickListener(view -> playFirstCompleted());
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        visible = true;
+        refreshPending = false;
+        if (series != null) series.addListener(seriesListener);
+        if (downloads != null) downloads.manager().addListener(this);
+        reload();
+    }
+
+    @Override
+    protected void onStop() {
+        visible = false;
+        if (downloads != null) downloads.manager().removeListener(this);
+        if (series != null) series.removeListener(seriesListener);
+        super.onStop();
+    }
+
+    @Override
+    protected void onDestroy() {
+        reader.shutdownNow();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onInitialized(DownloadManager manager) {
+        reload();
+    }
+
+    @Override
+    public void onDownloadChanged(DownloadManager manager, Download download, Exception error) {
+        reload();
+    }
+
+    @Override
+    public void onDownloadRemoved(DownloadManager manager, Download download) {
+        reload();
+    }
+
+    private void reload() {
+        if (!visible) return;
+        if (downloads == null) {
+            render();
+            return;
+        }
+        if (reading) {
+            refreshPending = true;
+            return;
+        }
+        reading = true;
+        reader.execute(() -> {
+            List<Download> loaded = new ArrayList<>();
+            try (DownloadCursor cursor = downloads.manager().getDownloadIndex().getDownloads()) {
+                while (cursor.moveToNext()) loaded.add(cursor.getDownload());
+                main.post(() -> showRecords(loaded));
+            } catch (IOException | RuntimeException error) {
+                main.post(() -> showRecords(null));
+            }
+        });
+    }
+
+    private void showRecords(@Nullable List<Download> loaded) {
+        reading = false;
+        if (!visible) return;
+        if (loaded == null) {
+            records = Collections.emptyList();
+            recordsById = Collections.emptyMap();
+        } else {
+            records = Collections.unmodifiableList(loaded);
+            Map<String, Download> byId = new HashMap<>();
+            for (Download record : records) {
+                if (record.request != null) byId.put(record.request.id, record);
+            }
+            recordsById = Collections.unmodifiableMap(byId);
+        }
+        render();
+        if (refreshPending) {
+            refreshPending = false;
+            reload();
+        }
+    }
+
+    private void render() {
+        if (adapter == null) return;
+        OfflineSeriesStore.Series group = findGroup();
+        if (group == null) {
+            finish();
+            return;
+        }
+        List<OfflineSeriesStore.Episode> episodes = orderedEpisodes(group);
+        GroupStats stats = stats(group, episodes);
+        titleView.setText(displayTitle(group));
+        String labels = labels(group);
+        String count = getString(R.string.downloads_episode_count, stats.total);
+        metaView.setText(labels.isEmpty() ? count : getString(R.string.downloads_progress, labels, count));
+        stateView.setText(stateLine(stats));
+        countView.setText(count);
+        bindGroupActions(stats);
+        adapter.submit(episodes, group, stats);
+    }
+
+    private void bindGroupActions(GroupStats stats) {
+        boolean allDone = stats.total > 0 && stats.completed >= stats.total;
+        playAllButton.setVisibility(allDone ? View.VISIBLE : View.GONE);
+        GroupAction action = groupAction(stats);
+        if (allDone || action == GroupAction.NONE) {
+            pauseButton.setVisibility(View.GONE);
+        } else {
+            pauseButton.setVisibility(View.VISIBLE);
+            pauseButton.setText(action == GroupAction.PAUSE
+                    ? R.string.downloads_series_pause : R.string.downloads_series_resume);
+        }
+        retryButton.setVisibility(stats.failed > 0 && !stats.groupPaused ? View.VISIBLE : View.GONE);
+        restoreButton.setVisibility(stats.restorable > 0 && !stats.groupPaused && !stats.preparing
+                ? View.VISIBLE : View.GONE);
+        deleteButton.setVisibility(View.VISIBLE);
+    }
+
+    private void playFirstCompleted() {
+        OfflineSeriesStore.Series group = findGroup();
+        if (group == null) return;
+        for (OfflineSeriesStore.Episode episode : orderedEpisodes(group)) {
+            Download record = recordFor(episode.id());
+            if (record != null && record.state == Download.STATE_COMPLETED) {
+                OfflinePlayerActivity.start(this, record.request.id);
+                return;
+            }
+        }
+    }
+
+    private void toggleGroupPause() {
+        OfflineSeriesStore.Series group = findGroup();
+        if (group == null) return;
+        List<String> ids = allGroupIds(group);
+        if (ids.isEmpty()) return;
+        if (OfflineSeriesDownloads.isPaused(this, group.id())) {
+            OfflineSeriesDownloads.resume(this, group.id(), ids);
+        } else {
+            OfflineSeriesDownloads.pause(this, group.id(), ids);
+        }
+        render();
+    }
+
+    private void retryEpisodes(String groupId, List<String> episodeIds) {
+        if (episodeIds.isEmpty()) return;
+        if (downloads == null) {
+            Toast.makeText(this, R.string.downloads_retry_hint, Toast.LENGTH_LONG).show();
+            return;
+        }
+        List<String> resolvable = new ArrayList<>(episodeIds.size());
+        boolean blocked = false;
+        for (String id : episodeIds) {
+            if (recordFor(id) != null || canResolve(groupId, id)) resolvable.add(id);
+            else blocked = true;
+        }
+        if (!resolvable.isEmpty()) OfflineSeriesDownloads.retry(this, groupId, resolvable);
+        if (blocked) Toast.makeText(this, R.string.downloads_retry_hint, Toast.LENGTH_LONG).show();
+        render();
+    }
+
+    private boolean canResolve(String groupId, String episodeId) {
+        try {
+            return OfflineSeriesDownloads.canResolve(this, groupId, episodeId);
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private void confirmDeleteGroup() {
+        OfflineSeriesStore.Series group = findGroup();
+        if (group == null || downloads == null) return;
+        List<String> ids = groupDeleteIds(group.id());
+        if (ids.isEmpty()) return;
+        OfflineDialogs.confirm(this, getString(R.string.downloads_confirm_title_group),
+                getString(R.string.downloads_confirm_remove_group, ids.size(), groupConfirmName(group)),
+                R.string.downloads_action_remove, () -> {
+                    downloads.removeAll(ids);
+                    finish();
+                });
+    }
+
+    private void confirmDeleteEpisode(OfflineSeriesStore.Episode episode, @Nullable Download record) {
+        if (downloads == null) return;
+        OfflineSeriesStore.Series group = findGroup();
+        if (group == null) return;
+        String title = episodeName(group, episode);
+        String message = record != null
+                ? getString(R.string.downloads_confirm_remove, title)
+                : getString(R.string.downloads_confirm_remove_store_entry, title);
+        OfflineDialogs.confirm(this, getString(R.string.downloads_confirm_title_remove), message,
+                R.string.downloads_action_remove, () -> {
+                    downloads.remove(episode.id());
+                    render();
+                });
+    }
+
+    private void onEpisodeAction(EpisodeAction action, String episodeId) {
+        OfflineSeriesStore.Series group = findGroup();
+        if (group == null || action == EpisodeAction.NONE) return;
+        switch (action) {
+            case PLAY -> {
+                Download record = recordFor(episodeId);
+                if (record != null) OfflinePlayerActivity.start(this, record.request.id);
+                return;
+            }
+            case PAUSE -> OfflineSeriesDownloads.pauseEpisode(this, group.id(), episodeId);
+            case RESUME -> OfflineSeriesDownloads.resumeEpisode(this, group.id(), episodeId);
+            case RETRY, RESTORE -> {
+                retryEpisodes(group.id(), Collections.singletonList(episodeId));
+                return;
+            }
+            default -> {
+                return;
+            }
+        }
+        render();
+    }
+
+    private OfflineSeriesStore.Series findGroup() {
+        if (series == null || groupId == null) return null;
+        try {
+            for (OfflineSeriesStore.Series group : series.list()) {
+                if (groupId.equals(group.id())) return group;
+            }
+        } catch (RuntimeException ignored) {
+            // Fall through to the not-found result.
+        }
+        return null;
+    }
+
+    private String displayTitle(OfflineSeriesStore.Series group) {
+        String title = group.title();
+        return title == null || title.trim().isEmpty() ? getString(R.string.series_default_title) : title;
+    }
+
+    private String labels(OfflineSeriesStore.Series group) {
+        String line = group.line();
+        String quality = group.quality();
+        if (line == null || line.isEmpty()) return quality == null ? "" : quality;
+        if (quality == null || quality.isEmpty()) return line;
+        return getString(R.string.downloads_progress, line, quality);
+    }
+
+    private String groupConfirmName(OfflineSeriesStore.Series group) {
+        String labels = labels(group);
+        return labels.isEmpty() ? displayTitle(group)
+                : getString(R.string.downloads_progress, displayTitle(group), labels);
+    }
+
+    private CharSequence stateLine(GroupStats stats) {
+        StringBuilder line = new StringBuilder(getString(R.string.series_completed_count,
+                stats.completed, stats.total));
+        if (stats.active > 0) {
+            line.append(" · ").append(getString(R.string.series_chip_count,
+                    getString(R.string.downloads_active), stats.active));
+        }
+        if (stats.groupPaused && stats.paused > 0) {
+            line.append(" · ").append(getString(R.string.series_chip_count,
+                    getString(R.string.downloads_paused), stats.paused));
+        }
+        if (stats.failed > 0) {
+            line.append(" · ").append(getString(R.string.series_chip_count,
+                    getString(R.string.downloads_failed), stats.failed));
+        }
+        return line;
+    }
+
+    private List<OfflineSeriesStore.Episode> visibleEpisodes(OfflineSeriesStore.Series group) {
+        List<OfflineSeriesStore.Episode> episodes = new ArrayList<>(group.episodes().size());
+        for (OfflineSeriesStore.Episode episode : group.episodes()) {
+            if (!removed(group.id(), episode.id())) episodes.add(episode);
+        }
+        return episodes;
+    }
+
+    private boolean removed(String groupId, String episodeId) {
+        try {
+            if (downloads != null) return downloads.isRemoved(episodeId);
+            return series != null && series.isRemoved(groupId, episodeId);
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private GroupStats stats(OfflineSeriesStore.Series group, List<OfflineSeriesStore.Episode> episodes) {
+        int completed = 0;
+        int active = 0;
+        int queued = 0;
+        int paused = 0;
+        int failed = 0;
+        int restorable = 0;
+        int restarting = 0;
+        boolean groupPaused = group.paused();
+        for (OfflineSeriesStore.Episode episode : episodes) {
+            Download record = recordsById.get(episode.id());
+            if (record == null) {
+                switch (episode.state()) {
+                    case FAILED -> failed++;
+                    case PENDING -> {
+                        if (groupPaused) paused++;
+                        else restorable++;
+                    }
+                    default -> {
+                    }
+                }
+                continue;
+            }
+            switch (record.state) {
+                case Download.STATE_COMPLETED -> completed++;
+                case Download.STATE_DOWNLOADING -> active++;
+                case Download.STATE_STOPPED -> paused++;
+                case Download.STATE_FAILED -> failed++;
+                case Download.STATE_RESTARTING -> restarting++;
+                default -> queued++;
+            }
+        }
+        boolean preparing = OfflineSeriesDownloads.isPreparing(group.id());
+        return new GroupStats(episodes.size(), completed, active, queued, paused, failed,
+                restorable, restarting, groupPaused, preparing);
+    }
+
+    private List<String> allGroupIds(OfflineSeriesStore.Series group) {
+        List<String> ids = new ArrayList<>(group.episodes().size());
+        for (OfflineSeriesStore.Episode episode : group.episodes()) ids.add(episode.id());
+        return ids;
+    }
+
+    private List<String> retryIds() {
+        OfflineSeriesStore.Series group = findGroup();
+        if (group == null) return Collections.emptyList();
+        List<String> ids = new ArrayList<>();
+        for (OfflineSeriesStore.Episode episode : visibleEpisodes(group)) {
+            if (isFailed(episode, recordsById.get(episode.id()))) ids.add(episode.id());
+        }
+        return ids;
+    }
+
+    private List<String> restoreIds() {
+        OfflineSeriesStore.Series group = findGroup();
+        if (group == null) return Collections.emptyList();
+        List<String> ids = new ArrayList<>();
+        for (OfflineSeriesStore.Episode episode : visibleEpisodes(group)) {
+            if (recordsById.get(episode.id()) != null) continue;
+            if (episode.state() == OfflineSeriesStore.State.PENDING) ids.add(episode.id());
+        }
+        return ids;
+    }
+
+    private List<String> groupDeleteIds(String groupId) {
+        OfflineSeriesStore.Series group = findGroup();
+        if (group == null) return Collections.emptyList();
+        List<String> ids = new ArrayList<>();
+        for (OfflineSeriesStore.Episode episode : group.episodes()) {
+            if (!removed(groupId, episode.id())) ids.add(episode.id());
+        }
+        return ids;
+    }
+
+    private static boolean isFailed(OfflineSeriesStore.Episode episode, @Nullable Download record) {
+        if (episode.state() == OfflineSeriesStore.State.SKIPPED) return false;
+        if (record != null) return record.state == Download.STATE_FAILED;
+        return episode.state() == OfflineSeriesStore.State.FAILED;
+    }
+
+    private Download recordFor(String id) {
+        Download snapshot = recordsById.get(id);
+        if (snapshot == null) return null;
+        if (downloads == null) return snapshot;
+        for (Download current : downloads.manager().getCurrentDownloads()) {
+            if (current.request.id.equals(snapshot.request.id)) return current;
+        }
+        return snapshot;
+    }
+
+    private GroupAction groupAction(GroupStats stats) {
+        if (stats.groupPaused) return GroupAction.RESUME;
+        if (stats.preparing || stats.active > 0 || stats.queued > 0 || stats.restarting > 0) {
+            return GroupAction.PAUSE;
+        }
+        return GroupAction.NONE;
+    }
+
+    private EpisodeAction episodeAction(@Nullable Download record, @Nullable OfflineSeriesStore.Episode episode,
+                                        boolean groupPaused, boolean preparing) {
+        if (groupPaused) return EpisodeAction.NONE;
+        if (record == null) {
+            if (episode == null) return EpisodeAction.NONE;
+            return switch (episode.state()) {
+                case FAILED -> EpisodeAction.RETRY;
+                case PENDING -> preparing ? EpisodeAction.NONE : EpisodeAction.RESTORE;
+                default -> EpisodeAction.NONE;
+            };
+        }
+        return switch (record.state) {
+            case Download.STATE_COMPLETED -> EpisodeAction.PLAY;
+            case Download.STATE_STOPPED -> EpisodeAction.RESUME;
+            case Download.STATE_FAILED -> episode != null && episode.state() == OfflineSeriesStore.State.SKIPPED
+                    ? EpisodeAction.NONE : EpisodeAction.RETRY;
+            case Download.STATE_REMOVING, Download.STATE_RESTARTING -> EpisodeAction.NONE;
+            default -> EpisodeAction.PAUSE;
+        };
+    }
+
+    private CharSequence episodeLabel(@Nullable OfflineSeriesStore.Episode episode, @Nullable Download record,
+                                      boolean groupPaused, boolean preparing) {
+        if (record == null) {
+            if (episode == null) return "";
+            if (groupPaused && episode.state() == OfflineSeriesStore.State.PENDING) {
+                return getString(R.string.downloads_paused);
+            }
+            return switch (episode.state()) {
+                case FAILED -> describeFailure(episode.reason());
+                case SKIPPED -> describeSkip(episode.reason());
+                case PENDING, QUEUED -> preparing
+                        ? getString(R.string.series_state_preparing) : getString(R.string.series_ready_retry);
+            };
+        }
+        if (record.state == Download.STATE_FAILED) {
+            if (episode != null && episode.state() == OfflineSeriesStore.State.SKIPPED) {
+                return describeSkip(episode.reason());
+            }
+            if (episode != null && episode.state() == OfflineSeriesStore.State.FAILED) {
+                return describeFailure(episode.reason());
+            }
+            return getString(R.string.downloads_failed);
+        }
+        return stateLabel(record);
+    }
+
+    private int reasonLabel(@Nullable OfflineSeriesStore.Reason reason) {
+        if (reason == null) return 0;
+        return switch (reason) {
+            case SOURCE_CHANGED -> R.string.series_skip_source_changed;
+            case NO_SOURCE -> R.string.series_skip_no_source;
+            case UNSUPPORTED_SOURCE -> R.string.series_skip_unsupported_source;
+            case REQUIRES_PARSE -> R.string.series_skip_requires_parse;
+            case REQUIRES_PARSE_SOURCE_FLAG -> R.string.series_skip_requires_parse_source_flag;
+            case REQUIRES_PARSE_CONFIG -> R.string.series_skip_requires_parse_config;
+            case REQUIRES_PARSE_PLAY_URL -> R.string.series_skip_requires_parse_play_url;
+            case PLAYBACK_AUTH -> R.string.series_skip_playback_auth;
+            case EXPANDED_EPISODE -> R.string.series_skip_expanded_episode;
+            case LINE_CHANGED -> R.string.series_skip_line_changed;
+            case QUALITY_MISMATCH -> R.string.series_skip_quality_mismatch;
+            case PLAN_UNAVAILABLE -> R.string.series_skip_plan_unavailable;
+            case PLAN_NOT_RESOLVED -> R.string.series_skip_plan_not_resolved;
+            case PLAN_LIVE -> R.string.series_skip_plan_live;
+            case PLAN_DRM -> R.string.series_skip_plan_drm;
+            case PLAN_UNSUPPORTED_SOURCE -> R.string.series_skip_plan_unsupported_source;
+            case PLAN_UNSUPPORTED_MULTIPLE -> R.string.series_skip_plan_unsupported_multiple;
+            case PLAN_UNSUPPORTED_FORMAT -> R.string.series_skip_plan_unsupported_format;
+            case TARGET_CHANGED -> R.string.series_skip_target_changed;
+            case RESOLUTION_FAILED -> R.string.series_fail_resolution_failed;
+            case PREPARATION_FAILED -> R.string.series_fail_preparation_failed;
+            case TRANSFER_FAILED -> R.string.series_fail_transfer_failed;
+            case MEDIA_ACCESS_DENIED -> R.string.series_fail_media_access_denied;
+            case MEDIA_NOT_FOUND -> R.string.series_fail_media_not_found;
+            case MEDIA_SERVER_ERROR -> R.string.series_fail_media_server_error;
+        };
+    }
+
+    private CharSequence describeSkip(@Nullable OfflineSeriesStore.Reason reason) {
+        int label = reasonLabel(reason);
+        if (label == 0) return getString(R.string.series_skipped);
+        return getString(R.string.series_skip_with_reason,
+                getString(R.string.series_skipped), getString(label));
+    }
+
+    private CharSequence describeFailure(@Nullable OfflineSeriesStore.Reason reason) {
+        int label = reasonLabel(reason);
+        if (label == 0) return getString(R.string.downloads_failed);
+        return getString(R.string.downloads_progress, getString(R.string.downloads_failed), getString(label));
+    }
+
+    private CharSequence stateLabel(Download record) {
+        return getString(switch (record.state) {
+            case Download.STATE_COMPLETED -> R.string.downloads_completed;
+            case Download.STATE_STOPPED -> R.string.downloads_paused;
+            case Download.STATE_FAILED -> R.string.downloads_failed;
+            case Download.STATE_REMOVING -> R.string.downloads_removing;
+            case Download.STATE_RESTARTING -> R.string.series_state_preparing;
+            case Download.STATE_DOWNLOADING -> R.string.downloads_active;
+            default -> downloads != null && downloads.manager().isWaitingForRequirements()
+                    ? R.string.downloads_waiting_network : R.string.downloads_waiting;
+        });
+    }
+
+    @Nullable
+    private CharSequence percentText(Download record) {
+        float percent = record.getPercentDownloaded();
+        if (percent == C.PERCENTAGE_UNSET) return null;
+        return NumberFormat.getPercentInstance().format(percent / 100d);
+    }
+
+    @Nullable
+    private CharSequence sizeText(Download record) {
+        long downloaded = record.getBytesDownloaded();
+        long total = record.contentLength;
+        if (downloaded <= 0 && total <= 0) return null;
+        if (record.state == Download.STATE_COMPLETED) {
+            return Formatter.formatShortFileSize(this, downloaded > 0 ? downloaded : total);
+        }
+        if (total > 0) {
+            return getString(R.string.downloads_size_progress,
+                    Formatter.formatShortFileSize(this, Math.max(0, downloaded)),
+                    Formatter.formatShortFileSize(this, total));
+        }
+        return Formatter.formatShortFileSize(this, downloaded);
+    }
+
+    private CharSequence join(CharSequence label, @Nullable CharSequence detail) {
+        return detail == null || detail.length() == 0 ? label
+                : getString(R.string.downloads_progress, label, detail);
+    }
+
+    private String episodeName(OfflineSeriesStore.Series group, OfflineSeriesStore.Episode episode) {
+        String title = episode.title();
+        if (title == null || title.trim().isEmpty()) return episode.id();
+        if (group == null) return title;
+        String seriesTitle = group.title();
+        if (seriesTitle == null || seriesTitle.isEmpty()) return title;
+        String prefix = seriesTitle + " · ";
+        return title.startsWith(prefix) && title.length() > prefix.length()
+                ? title.substring(prefix.length()) : title;
+    }
+
+    private List<OfflineSeriesStore.Episode> orderedEpisodes(OfflineSeriesStore.Series group) {
+        List<OfflineSeriesStore.Episode> episodes = new ArrayList<>(visibleEpisodes(group));
+        List<Integer> slots = new ArrayList<>();
+        List<NumberedEpisode> numbered = new ArrayList<>();
+        for (int index = 0; index < episodes.size(); index++) {
+            OfflineSeriesStore.Episode episode = episodes.get(index);
+            int number = episodeNumber(episodeName(group, episode));
+            if (number < 0) continue;
+            slots.add(index);
+            numbered.add(new NumberedEpisode(number, episode));
+        }
+        if (numbered.size() < 2) return episodes;
+        numbered.sort(Comparator.comparingInt(NumberedEpisode::number));
+        for (int index = 0; index < slots.size(); index++) {
+            episodes.set(slots.get(index), numbered.get(index).episode());
+        }
+        return episodes;
+    }
+
+    private static int episodeNumber(String title) {
+        if (title == null) return -1;
+        int number = firstNumber(EXPLICIT_NUMBER, title);
+        if (number >= 0) return number;
+        number = firstNumber(MARKED_NUMBER, title);
+        if (number >= 0) return number;
+        Matcher matcher = BARE_NUMBER.matcher(title);
+        int last = -1;
+        while (matcher.find()) {
+            int value = parseNumber(matcher.group(1));
+            if (value >= 0) last = value;
+        }
+        return last;
+    }
+
+    private static int firstNumber(Pattern pattern, String title) {
+        Matcher matcher = pattern.matcher(title);
+        return matcher.find() ? parseNumber(matcher.group(1)) : -1;
+    }
+
+    private static int parseNumber(String value) {
+        try {
+            return Integer.parseInt(value);
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
+    }
+
+    private final class EpisodeAdapter extends BaseAdapter {
+
+        private final LayoutInflater inflater = LayoutInflater.from(SeriesEpisodesActivity.this);
+        private List<OfflineSeriesStore.Episode> episodes = Collections.emptyList();
+        private OfflineSeriesStore.Series group;
+        private GroupStats stats;
+
+        private void submit(List<OfflineSeriesStore.Episode> episodes, OfflineSeriesStore.Series group,
+                            GroupStats stats) {
+            this.episodes = List.copyOf(episodes);
+            this.group = group;
+            this.stats = stats;
+            notifyDataSetChanged();
+        }
+
+        @Override
+        public int getCount() {
+            return episodes.size();
+        }
+
+        @Override
+        public OfflineSeriesStore.Episode getItem(int position) {
+            return episodes.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View recycled, ViewGroup parent) {
+            View row = recycled == null
+                    ? inflater.inflate(R.layout.item_download_episode_row, parent, false) : recycled;
+            OfflineSeriesStore.Episode episode = getItem(position);
+            Download record = recordFor(episode.id());
+            TextView number = row.findViewById(R.id.episode_number);
+            TextView title = row.findViewById(R.id.episode_title);
+            TextView status = row.findViewById(R.id.episode_status);
+            LinearProgressIndicator progress = row.findViewById(R.id.episode_progress);
+            ImageView action = row.findViewById(R.id.episode_action);
+            ImageView delete = row.findViewById(R.id.episode_delete);
+
+            int parsed = episodeNumber(episodeName(group, episode));
+            number.setText(parsed > 0 ? String.format(Locale.getDefault(), "%02d", parsed) : "•");
+            number.setTextColor(ContextCompat.getColor(SeriesEpisodesActivity.this,
+                    record != null && record.state == Download.STATE_DOWNLOADING
+                            ? R.color.offline_red : R.color.offline_black));
+            title.setText(episodeName(group, episode));
+            CharSequence label = episodeLabel(episode, record, stats.groupPaused, stats.preparing);
+            status.setText(join(label, record == null ? null : sizeText(record)));
+
+            boolean showProgress = record != null && record.state != Download.STATE_COMPLETED
+                    && record.getPercentDownloaded() != C.PERCENTAGE_UNSET
+                    && (record.getPercentDownloaded() > 0 || record.state == Download.STATE_DOWNLOADING);
+            progress.setVisibility(showProgress ? View.VISIBLE : View.GONE);
+            if (showProgress) {
+                progress.setProgressCompat(Math.round(record.getPercentDownloaded()), false);
+                progress.setIndicatorColor(ContextCompat.getColor(SeriesEpisodesActivity.this,
+                        record.state == Download.STATE_STOPPED
+                                ? R.color.offline_secondary : R.color.offline_red));
+            }
+
+            EpisodeAction episodeAction = episodeAction(record, episode, stats.groupPaused, stats.preparing);
+            if (episodeAction == EpisodeAction.NONE) {
+                action.setVisibility(View.GONE);
+                action.setOnClickListener(null);
+            } else {
+                action.setVisibility(View.VISIBLE);
+                action.setImageResource(episodeAction.icon);
+                action.setContentDescription(getString(episodeAction.label));
+                action.setOnClickListener(view -> onEpisodeAction(episodeAction, episode.id()));
+            }
+
+            boolean deletable = downloads != null && (record == null
+                    || record.state != Download.STATE_REMOVING && record.state != Download.STATE_RESTARTING);
+            delete.setVisibility(deletable ? View.VISIBLE : View.GONE);
+            delete.setOnClickListener(deletable ? view -> confirmDeleteEpisode(episode, record) : null);
+
+            boolean playable = record != null && record.state == Download.STATE_COMPLETED;
+            row.setClickable(playable);
+            row.setFocusable(playable);
+            row.setOnClickListener(playable
+                    ? view -> OfflinePlayerActivity.start(SeriesEpisodesActivity.this, record.request.id) : null);
+            return row;
+        }
+    }
+
+    private static final class GroupStats {
+        private final int total;
+        private final int completed;
+        private final int active;
+        private final int queued;
+        private final int paused;
+        private final int failed;
+        private final int restorable;
+        private final int restarting;
+        private final boolean groupPaused;
+        private final boolean preparing;
+
+        private GroupStats(int total, int completed, int active, int queued, int paused, int failed,
+                           int restorable, int restarting, boolean groupPaused, boolean preparing) {
+            this.total = total;
+            this.completed = completed;
+            this.active = active;
+            this.queued = queued;
+            this.paused = paused;
+            this.failed = failed;
+            this.restorable = restorable;
+            this.restarting = restarting;
+            this.groupPaused = groupPaused;
+            this.preparing = preparing;
+        }
+    }
+
+    private enum GroupAction {
+        NONE, PAUSE, RESUME
+    }
+
+    private enum EpisodeAction {
+        NONE(0, 0),
+        PLAY(R.string.downloads_video_play, R.drawable.offline_ic_play),
+        PAUSE(R.string.downloads_action_pause, R.drawable.offline_ic_pause),
+        RESUME(R.string.downloads_action_resume, R.drawable.offline_ic_play),
+        RETRY(R.string.downloads_action_retry, R.drawable.offline_ic_retry),
+        RESTORE(R.string.series_ready_retry, R.drawable.offline_ic_retry);
+
+        private final int label;
+        private final int icon;
+
+        EpisodeAction(int label, int icon) {
+            this.label = label;
+            this.icon = icon;
+        }
+    }
+
+    private record NumberedEpisode(int number, OfflineSeriesStore.Episode episode) {
+    }
+}

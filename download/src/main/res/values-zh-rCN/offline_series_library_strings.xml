@@ -1,9 +1,5 @@
 <resources>
     <string name="series_default_title">剧集</string>
-    <string name="series_expand">显示「%1$s」的剧集</string>
-    <string name="series_collapse">收起「%1$s」的剧集</string>
-    <string name="series_marker_expanded">▾</string>
-    <string name="series_marker_collapsed">▸</string>
     <string name="series_episode_title">• %1$s</string>
     <string name="series_count_progress">%1$d/%2$d</string>
     <string name="series_ready_retry">可重新下载</string>
@@ -31,14 +27,10 @@
     <string name="series_completed_count">已完成 %1$d/%2$d</string>
     <string name="series_state_preparing">准备中</string>
     <string name="series_chip_count">%1$s %2$d</string>
-    <string name="series_play_episode">播放 %1$s</string>
-    <string name="series_failed_jump">显示「%1$s」的失败剧集</string>
     <string name="series_fail_resolution_failed">解析来源失败</string>
     <string name="series_fail_preparation_failed">准备下载失败</string>
     <string name="series_fail_transfer_failed">媒体传输失败</string>
     <string name="series_fail_media_access_denied">服务器拒绝访问媒体</string>
     <string name="series_fail_media_not_found">媒体链接已失效</string>
     <string name="series_fail_media_server_error">服务器返回错误</string>
-    <string name="series_filter_clear">显示全部剧集</string>
-    <string name="series_filter_active">仅显示「%1$s」的失败剧集</string>
 </resources>

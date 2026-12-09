@@ -1,9 +1,5 @@
 <resources>
     <string name="series_default_title">Series</string>
-    <string name="series_expand">Show episodes for %1$s</string>
-    <string name="series_collapse">Hide episodes for %1$s</string>
-    <string name="series_marker_expanded">▾</string>
-    <string name="series_marker_collapsed">▸</string>
     <string name="series_episode_title">• %1$s</string>
     <string name="series_count_progress">%1$d/%2$d</string>
     <string name="series_ready_retry">Ready to retry</string>
@@ -31,14 +27,10 @@
     <string name="series_completed_count">Completed %1$d/%2$d</string>
     <string name="series_state_preparing">Preparing</string>
     <string name="series_chip_count">%1$s %2$d</string>
-    <string name="series_play_episode">Play %1$s</string>
-    <string name="series_failed_jump">Show failed episodes for %1$s</string>
     <string name="series_fail_resolution_failed">Resolving the source failed</string>
     <string name="series_fail_preparation_failed">Preparing the download failed</string>
     <string name="series_fail_transfer_failed">The media transfer failed</string>
     <string name="series_fail_media_access_denied">The server refused access to the media</string>
     <string name="series_fail_media_not_found">The media link no longer exists</string>
     <string name="series_fail_media_server_error">The server returned an error</string>
-    <string name="series_filter_clear">Show all episodes</string>
-    <string name="series_filter_active">Only failed episodes for %1$s</string>
 </resources>

@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.offline.DownloadHelper;
 import androidx.media3.exoplayer.offline.DownloadManager;
 import androidx.media3.exoplayer.offline.DownloadRequest;
 import androidx.media3.exoplayer.offline.DownloadService;
+import androidx.media3.exoplayer.scheduler.Requirements;
 
 import java.io.File;
 import java.io.IOException;
@@ -100,6 +101,11 @@ public final class OfflineDownloads {
         this.sweeper = Executors.newSingleThreadExecutor(runnable -> new Thread(runnable, "offline-download-sweep"));
         this.downloadExecutor = Executors.newFixedThreadPool(2, runnable -> new Thread(runnable, "offline-download-io"));
         this.manager = new DownloadManager(this.context, downloadIndex, new OfflineDownloaderFactory(cache, downloadExecutor));
+        OfflineDownloadSettings settings = OfflineDownloadSettings.get(this.context);
+        this.manager.setMaxParallelDownloads(settings.maxParallel());
+        this.manager.setRequirements(settings.wifiOnly()
+                ? new Requirements(Requirements.NETWORK_UNMETERED)
+                : DownloadManager.DEFAULT_REQUIREMENTS);
         this.pendingStore = new OfflinePendingStore(this.context);
         this.manager.addListener(new DownloadManager.Listener() {
             @Override
@@ -574,6 +580,24 @@ public final class OfflineDownloads {
 
     public DownloadManager manager() {
         return manager;
+    }
+
+    public OfflineDownloadSettings settings() {
+        return OfflineDownloadSettings.get(context);
+    }
+
+    /** Applies the user's Wi-Fi-only preference to the running manager. Main thread only. */
+    public void setWifiOnly(boolean wifiOnly) {
+        OfflineDownloadSettings.get(context).setWifiOnly(wifiOnly);
+        manager.setRequirements(wifiOnly
+                ? new Requirements(Requirements.NETWORK_UNMETERED)
+                : DownloadManager.DEFAULT_REQUIREMENTS);
+    }
+
+    /** Applies the user's parallel-download preference to the running manager. Main thread only. */
+    public void setMaxParallelDownloads(int value) {
+        OfflineDownloadSettings.get(context).setMaxParallel(value);
+        manager.setMaxParallelDownloads(OfflineDownloadSettings.get(context).maxParallel());
     }
 
     private void enqueuePrepared(DownloadRequest request, Consumer<Exception> callback) {
