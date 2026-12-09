@@ -29,7 +29,9 @@ import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 
 import com.fongmi.android.tv.App;
+import com.fongmi.android.tv.player.StreamHarvest;
 import com.fongmi.android.tv.setting.Setting;
+import com.fongmi.android.tv.utils.Sniffer;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.utils.Util;
 import com.google.common.net.HttpHeaders;
@@ -81,6 +83,15 @@ public final class BrowserWebView extends WebView {
         }
 
         default void onChallengeChanged(@NonNull BrowserWebView view, boolean visible) {
+        }
+
+        /**
+         * 页面里抓到了真实媒体地址（m3u8/mp4/mpd）。
+         *
+         * <p>只有在一个 {@code <video>} 已经真正渲染出画面之后才会回调，所以这不是「随便一个可疑请求」，
+         * 而是「正在播的那一路」。是否需要切换到原生播放器由上层决定。
+         */
+        default void onStreamHarvested(@NonNull BrowserWebView view, @NonNull Map<String, String> headers, @NonNull String url) {
         }
     }
 
@@ -140,6 +151,13 @@ public final class BrowserWebView extends WebView {
     private final String downloadBridgeToken = UUID.randomUUID().toString();
     private int loadGeneration;
     private int pageGeneration;
+    @Nullable
+    private volatile String harvestUrl;
+    @Nullable
+    private volatile Map<String, String> harvestHeaders;
+    private volatile long harvestAt;
+    private int harvestGeneration = -1;
+    private int harvestPublished = -1;
     private String clickScript;
     private String defaultUserAgent;
     @Nullable
@@ -207,6 +225,9 @@ public final class BrowserWebView extends WebView {
         loadGeneration++;
         pageGeneration++;
         this.clickScript = clickScript;
+        harvestUrl = null;
+        harvestHeaders = null;
+        harvestPublished = -1;
         reportChallenge(false);
         failureReported = false;
         playbackPaused = false;
@@ -455,7 +476,28 @@ public final class BrowserWebView extends WebView {
         boolean changed = !state.equals(playbackState);
         playbackState = state;
         reportPlaying(state.playing());
+        if (state.isSeekable()) publishHarvest(state.durationMs());
         if (changed && listener != null) listener.onStateChanged(this, state);
+    }
+
+    private void rememberHarvest(String url, @Nullable Map<String, String> headers) {
+        if (url == null || url.isEmpty() || !Sniffer.isVideoFormat(url)) return;
+        boolean playlist = url.contains(".m3u8") || url.contains(".mpd");
+        if (harvestUrl != null && harvestGeneration == loadGeneration && !playlist) return;
+        harvestUrl = url;
+        harvestHeaders = headers == null ? null : new HashMap<>(headers);
+        harvestAt = System.currentTimeMillis();
+        harvestGeneration = loadGeneration;
+    }
+
+    private void publishHarvest(long durationMs) {
+        String url = harvestUrl;
+        if (url == null || harvestGeneration != loadGeneration || harvestPublished == loadGeneration) return;
+        harvestPublished = loadGeneration;
+        Map<String, String> headers = harvestHeaders == null ? new HashMap<>() : harvestHeaders;
+        StreamHarvest.put(url, headers, harvestAt, durationMs);
+        SpiderDebug.log("harvest", "duration=%.0fs url=%s", durationMs / 1000.0, url);
+        if (listener != null) listener.onStreamHarvested(this, headers, url);
     }
 
     private void reportPlaying(boolean isPlaying) {
@@ -675,6 +717,7 @@ public final class BrowserWebView extends WebView {
             boolean cloudflare = WebViewCloudflare.isResource(uri);
             if (WebViewCloudflare.isTurnstile(uri)) postChallenge();
             if (!cloudflare && WebViewRules.isAd(uri)) return WebViewRules.empty();
+            if (playbackActive) rememberHarvest(uri.toString(), request.getRequestHeaders());
             return super.shouldInterceptRequest(view, request);
         }
 

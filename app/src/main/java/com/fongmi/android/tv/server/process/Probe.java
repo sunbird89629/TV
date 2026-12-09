@@ -9,6 +9,7 @@ import com.fongmi.android.tv.api.config.VodConfig;
 import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
+import com.fongmi.android.tv.player.StreamHarvest;
 import com.fongmi.android.tv.server.Nano;
 import com.fongmi.android.tv.server.impl.Process;
 import com.fongmi.android.tv.utils.UrlUtil;
@@ -62,6 +63,7 @@ public final class Probe implements Process {
                 case "/sites" -> json(sites(body));
                 case "/cms" -> json(cms(body));
                 case "/state" -> json(state());
+                case "/harvest" -> json(harvest());
                 default -> error(Status.NOT_FOUND, "Unknown probe request");
             };
         } catch (IllegalArgumentException error) {
@@ -110,6 +112,20 @@ public final class Probe implements Process {
             }
         }
         return result;
+    }
+
+    /** 最近一次从 webview:// 播放通道里采集到的真实媒体地址。 */
+    private JSONObject harvest() throws Exception {
+        StreamHarvest.Entry entry = StreamHarvest.get();
+        if (entry == null) return new JSONObject().put("found", false);
+        return new JSONObject()
+                .put("found", true)
+                .put("url", entry.url())
+                .put("headers", new JSONObject(entry.headers()))
+                .put("ageMs", System.currentTimeMillis() - entry.at())
+                .put("durationMs", entry.durationMs())
+                .put("source", entry.source())
+                .put("expired", entry.isExpired());
     }
 
     /** 副作用基线：跑前跑后各取一次，用来证明没动过东西。 */

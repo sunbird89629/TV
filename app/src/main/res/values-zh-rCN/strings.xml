@@ -609,4 +609,6 @@
     <string name="dialog_min_choices">请选择至少 %1$d 个选项</string>
     <string name="dialog_max_choices">请选择最多 %1$d 个选项</string>
 
+    <string name="native_play">原生播放</string>
+    <string name="native_play_empty">还没有捕获到视频流，先让它在 WebView 里播起来</string>
 </resources>

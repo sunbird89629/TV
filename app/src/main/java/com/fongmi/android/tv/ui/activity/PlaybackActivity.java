@@ -17,6 +17,9 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.graphics.Color;
+import android.view.Gravity;
+import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -47,6 +50,7 @@ import com.fongmi.android.tv.Constant;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.player.StreamHarvest;
 import com.fongmi.android.tv.playback.PlaybackIntent;
 import com.fongmi.android.tv.player.LiveDanmaku;
 import com.fongmi.android.tv.player.PlayerManager;
@@ -71,6 +75,8 @@ import com.google.common.util.concurrent.ListenableFuture;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -92,6 +98,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     private PlaybackResume pendingResume;
     private boolean playbackReplaced;
     @Nullable private BrowserWebView webView;
+    @Nullable private TextView nativeOverlay;
     @Nullable private CloudflareDialog webChallengeDialog;
     @Nullable private ViewGroup webChallengeParent;
     @Nullable private ViewGroup.LayoutParams webChallengeParams;
@@ -508,6 +515,81 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         String error = getPlaybackError(result);
         if (error != null) onError(error);
         else startPlayerInternal(key, result, useParse, timeout, startPositionMs, metadata, tag);
+    }
+
+    /** 采集到可切换的流时回调。 */
+    protected void onHarvestAvailable() {
+        showNativeOverlay();
+    }
+
+    /**
+     * 在 WebView 上方叠一个入口。
+     *
+     * <p>{@code webview://} 播放时 App 自己的控制条不会出现 —— 页面把整块画面都吃掉了，
+     * 点击也由页面处理。所以开关不能放在控制条里，必须浮在上面。
+     */
+    private void showNativeOverlay() {
+        if (!isWebPlaybackActive() || StreamHarvest.get() == null) return;
+        if (!(webView != null && webView.getParent() instanceof FrameLayout parent)) return;
+        if (nativeOverlay == null) nativeOverlay = createNativeOverlay();
+        if (nativeOverlay.getParent() != parent) {
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            params.gravity = Gravity.BOTTOM | Gravity.END;
+            int margin = (int) (16 * getResources().getDisplayMetrics().density);
+            params.setMargins(margin, margin, margin, margin);
+            parent.addView(nativeOverlay, params);
+        }
+        nativeOverlay.setVisibility(View.VISIBLE);
+        nativeOverlay.bringToFront();
+    }
+
+    private TextView createNativeOverlay() {
+        TextView view = new TextView(this);
+        int padH = (int) (14 * getResources().getDisplayMetrics().density);
+        int padV = (int) (7 * getResources().getDisplayMetrics().density);
+        view.setText(ResUtil.getString(R.string.native_play));
+        view.setTextSize(13);
+        view.setTextColor(Color.WHITE);
+        view.setPadding(padH, padV, padH, padV);
+        view.setBackgroundColor(0x99000000);
+        view.setFocusable(true);
+        view.setClickable(true);
+        view.setOnClickListener(item -> onNativePlayback());
+        return view;
+    }
+
+    private void hideNativeOverlay() {
+        if (nativeOverlay == null) return;
+        if (nativeOverlay.getParent() instanceof ViewGroup parent) parent.removeView(nativeOverlay);
+        nativeOverlay = null;
+    }
+
+    /** 由各 flavor 的播放界面实现：把采集到的流交给原生播放器。 */
+    protected void onNativePlayback() {
+    }
+
+    /**
+     * 把 WebView 里采集到的真实地址包成一个可直接交给原生播放器的 {@link Result}。
+     *
+     * <p>只保留 UA / Referer 这类原生播放器认的头；WebView 附带的 {@code Origin}、{@code sec-ch-ua}
+     * 在原生请求里没有意义，带着反而可能被站点判成异常。
+     */
+    @Nullable
+    protected Result harvestResult() {
+        StreamHarvest.Entry entry = StreamHarvest.get();
+        if (entry == null) return null;
+        Result result = new Result();
+        result.setParse(0);
+        result.setUrl(entry.url());
+        Map<String, String> headers = new HashMap<>();
+        for (Map.Entry<String, String> item : entry.headers().entrySet()) {
+            String key = item.getKey() == null ? "" : item.getKey();
+            String lower = key.toLowerCase(Locale.ROOT);
+            if (lower.startsWith("sec-ch") || lower.equals("origin") || lower.equals("accept") || lower.equals("accept-encoding")) continue;
+            if (item.getValue() != null) headers.put(key, item.getValue());
+        }
+        result.setHeader(headers);
+        return result;
     }
 
     protected boolean startWebPlayback(ViewGroup parent, Result result) {
@@ -1221,7 +1303,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         releasePlaybackService();
     }
 
-    private void releaseWebView() {
+    protected void releaseWebView() {
         releaseWebView(true);
     }
 
@@ -1235,6 +1317,7 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         resumeWebPlaybackOnResume = false;
         webPlaybackState = Player.STATE_IDLE;
         if (current.getParent() instanceof ViewGroup parent) parent.removeView(current);
+        hideNativeOverlay();
         if (destroy) current.release();
         syncSeekPlayer();
         getSeekView().setVisibility(View.VISIBLE);
@@ -1242,6 +1325,14 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     }
 
     private final BrowserWebView.PlaybackListener webViewListener = new BrowserWebView.PlaybackListener() {
+        @Override
+        public void onStreamHarvested(@NonNull BrowserWebView view, @NonNull Map<String, String> headers, @NonNull String url) {
+            if (webView != view) return;
+            // 只记录下来，不自动换引擎：切错一次就是把「能看」变成「看不了」。
+            SpiderDebug.log("harvest", "url=%s headers=%s", url, headers.keySet());
+            onHarvestAvailable();
+        }
+
         @Override
         public void onPlayingChanged(@NonNull BrowserWebView view, boolean isPlaying) {
             if (webView != view) return;

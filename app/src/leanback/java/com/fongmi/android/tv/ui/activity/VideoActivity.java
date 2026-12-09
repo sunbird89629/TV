@@ -42,6 +42,7 @@ import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Keep;
 import com.fongmi.android.tv.bean.Parse;
 import com.fongmi.android.tv.bean.Result;
+import com.fongmi.android.tv.player.StreamHarvest;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Sub;
 import com.fongmi.android.tv.bean.Vod;
@@ -368,6 +369,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
         mBinding.control.action.discMenu.setOnClickListener(this::onDiscMenu);
         mBinding.control.action.discMenu.setOnLongClickListener(this::onDiscMenuLong);
         mBinding.control.action.opening.setOnClickListener(view -> onOpening());
+        mBinding.control.action.nativePlay.setOnClickListener(view -> onNativePlayback());
         mBinding.control.action.speed.setOnLongClickListener(view -> onSpeedLong());
         mBinding.control.action.ending.setOnLongClickListener(view -> onEndingReset());
         mBinding.control.action.opening.setOnLongClickListener(view -> onOpeningReset());
@@ -1520,6 +1522,7 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
 
     @Override
     protected void onWebPlaybackChanged(boolean active) {
+        refreshNativeButton();
         PlaybackAction.setWebPlaybackMode(active, mBinding.control.action.player, mBinding.control.action.decoder, mBinding.control.action.reset, mBinding.control.action.replay, mBinding.control.action.repeat, mBinding.control.action.speed, mBinding.control.action.scale, mBinding.control.action.text, mBinding.control.action.audio, mBinding.control.action.video, mBinding.control.action.danmaku, mBinding.control.action.edition, mBinding.control.action.chapter, mBinding.control.action.opening, mBinding.control.action.ending);
         if (!active) {
             setPlaybackMode();
@@ -1527,6 +1530,31 @@ public class VideoActivity extends PlaybackActivity implements VodPlaybackHost, 
             setMediaOptionVisible();
             mBinding.control.action.danmaku.setVisibility(DanmakuSetting.isLoad() ? View.VISIBLE : View.GONE);
         }
+    }
+
+    private void refreshNativeButton() {
+        boolean ready = isWebPlaybackActive() && StreamHarvest.get() != null;
+        mBinding.control.action.nativePlay.setVisibility(ready ? View.VISIBLE : View.GONE);
+    }
+
+    @Override
+    protected void onHarvestAvailable() {
+        super.onHarvestAvailable();
+        refreshNativeButton();
+    }
+
+    /** 把正在 WebView 里播的流交给原生播放器，从当前进度接着放。 */
+    @Override
+    protected void onNativePlayback() {
+        Result result = harvestResult();
+        if (result == null) {
+            Notify.show(ResUtil.getString(R.string.native_play_empty));
+            return;
+        }
+        long position = Math.max(0, getActivePlaybackPosition());
+        releaseWebView();
+        mBinding.control.action.nativePlay.setVisibility(View.GONE);
+        startPlayback(result, false, position, null);
     }
 
     @Override
