@@ -34,9 +34,9 @@ public class ModuleDialog extends BaseAlertDialog {
     private long progressBytes;
     private long transferSpeed;
 
-    public static ModuleDialog create(int index) {
+    public static ModuleDialog create(RuntimeModule module) {
         Bundle args = new Bundle();
-        args.putInt("index", index);
+        args.putString("module", module.name());
         ModuleDialog dialog = new ModuleDialog();
         dialog.setArguments(args);
         return dialog;
@@ -74,8 +74,7 @@ public class ModuleDialog extends BaseAlertDialog {
 
     @Override
     protected void initView() {
-        int index = requireArguments().getInt("index");
-        model = ModuleViewModel.get(requireActivity(), index == 0 ? RuntimeModule.BDJ : RuntimeModule.values()[index - 1]);
+        model = ModuleViewModel.get(requireActivity(), RuntimeModule.valueOf(requireArguments().getString("module")));
         binding.title.setText(model.getTitle());
         model.getState().observe(this, this::render);
         model.getHealth().observe(this, health -> render(model.getState().getValue()));
