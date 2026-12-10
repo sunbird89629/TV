@@ -813,11 +813,7 @@ public final class OfflineDownloads {
         OfflineSeriesStore.Reason reason = OfflineSeriesStore.Reason.TRANSFER_FAILED;
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
             if (!(cause instanceof HttpDataSource.InvalidResponseCodeException response)) continue;
-            reason = switch (response.responseCode) {
-                case 401, 403 -> OfflineSeriesStore.Reason.MEDIA_ACCESS_DENIED;
-                case 404, 410 -> OfflineSeriesStore.Reason.MEDIA_NOT_FOUND;
-                default -> OfflineSeriesStore.Reason.MEDIA_SERVER_ERROR;
-            };
+            reason = OfflineSeriesStore.Reason.fromHttpCode(response.responseCode);
             break;
         }
         new OfflineSeriesStore(context).recordTransferFailure(id, reason);

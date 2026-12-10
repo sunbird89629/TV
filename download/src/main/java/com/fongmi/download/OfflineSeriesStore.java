@@ -125,6 +125,18 @@ public final class OfflineSeriesStore {
         MEDIA_NOT_FOUND,
         MEDIA_SERVER_ERROR;
 
+        /**
+         * The single mapping from an HTTP status to a reason, shared by the transfer callback and
+         * the preparation callback, so both stages report the same cause for the same code.
+         */
+        static Reason fromHttpCode(int code) {
+            return switch (code) {
+                case 401, 403 -> MEDIA_ACCESS_DENIED;
+                case 404, 410 -> MEDIA_NOT_FOUND;
+                default -> MEDIA_SERVER_ERROR;
+            };
+        }
+
         boolean isRetryableResolutionIssue() {
             return this == SOURCE_CHANGED || this == NO_SOURCE
                     || this == LINE_CHANGED || this == QUALITY_MISMATCH;

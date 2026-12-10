@@ -5,6 +5,7 @@ import android.os.Handler;
 import android.os.Looper;
 
 import androidx.annotation.Nullable;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.offline.Download;
 
 
@@ -598,8 +599,7 @@ public final class OfflineSeriesDownloads {
                         // for the queued rerun instead of showing a failure reason.
                         update(store, groupId, id, OfflineSeriesStore.State.PENDING);
                     } else {
-                        update(store, groupId, id, OfflineSeriesStore.State.FAILED,
-                                OfflineSeriesStore.Reason.PREPARATION_FAILED);
+                        update(store, groupId, id, OfflineSeriesStore.State.FAILED, failureReason(error));
                     }
                     continue;
                 }
@@ -618,7 +618,7 @@ public final class OfflineSeriesDownloads {
                 update(store, groupId, id, removed(removals, id)
                         ? OfflineSeriesStore.State.PENDING
                         : OfflineSeriesStore.State.FAILED,
-                        removed(removals, id) ? null : OfflineSeriesStore.Reason.PREPARATION_FAILED);
+                        removed(removals, id) ? null : failureReason(e));
             }
         }
     }
@@ -988,6 +988,22 @@ public final class OfflineSeriesDownloads {
             abandoned.set(true);
             throw e;
         }
+    }
+
+    /**
+     * Maps a media3 prepare/add failure to the closest reason the user can act on.
+     *
+     * <p>Preparation fetches the manifest, so an HTTP status arrives here, not in the transfer
+     * callback. Without this mapping every preparation failure collapses into a generic reason and
+     * a 403 looks identical to a timeout.</p>
+     */
+    private static OfflineSeriesStore.Reason failureReason(@Nullable Exception error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof HttpDataSource.InvalidResponseCodeException response) {
+                return OfflineSeriesStore.Reason.fromHttpCode(response.responseCode);
+            }
+        }
+        return OfflineSeriesStore.Reason.PREPARATION_FAILED;
     }
 
     private static void recordResolutionIssue(@Nullable OfflineSeriesStore store, String groupId,

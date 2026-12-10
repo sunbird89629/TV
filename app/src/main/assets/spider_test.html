@@ -73,6 +73,8 @@ input:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(-
 .st.idle{background:var(--idle-bg);color:var(--text-3)}
 .st.running{background:var(--accent-soft);color:var(--accent)}
 .st.skip{background:var(--idle-bg);color:var(--text-3)}
+.site.blocked .name{color:var(--text-3)}
+.site.blocked .key{color:var(--text-3)}
 .sitehead{padding:16px 18px;margin-bottom:14px}
 .sitehead .titlerow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
 .sitehead h2{margin:0;font-size:17px;font-weight:650}
@@ -264,7 +266,7 @@ async function parseSource() {
   const btn = $('#btnParse'); btn.disabled = true; btn.textContent = '解析中…';
   try {
     const data = await req('/probe-api/sites', {method: 'POST', body});
-    state.sites = data.sites || [];
+    state.sites = (data.sites || []).map((site) => ({...site, kind: kindOf(site)}));
     $('#siteCount').textContent = `${state.sites.length} 个`;
     renderSites('');
     toast(`解析到 ${state.sites.length} 个站点`);
@@ -282,12 +284,15 @@ function renderSites(filter) {
   const list = state.sites.filter((s) => !q || s.key.toLowerCase().includes(q) || String(s.name).toLowerCase().includes(q) || String(s.api).toLowerCase().includes(q));
   const box = $('#sites');
   if (!list.length) { box.innerHTML = `<p class="empty-note">${state.sites.length ? '没有匹配的站点' : '先解析一个订阅'}</p>`; return; }
-  box.innerHTML = list.map((s) => `
-    <div class="site" aria-selected="${state.current && state.current.key === s.key}" onclick="selectSite('${esc(s.key)}')">
+  box.innerHTML = list.map((s) => {
+    const blocked = blocker(s);
+    return `
+    <div class="site ${blocked ? 'blocked' : ''}" aria-selected="${state.current && state.current.key === s.key}" onclick="selectSite('${esc(s.key)}')">
       <div class="name">${esc(s.name || s.key)}</div>
-      <span class="badge t${s.type}">type ${s.type}</span>
+      <span class="badge t${s.type}">${esc(KIND[s.kind] || ('type ' + s.type))}</span>
       <div class="key">${esc(s.key)} · ${esc(short(s.api))}</div>
-    </div>`).join('');
+    </div>`;
+  }).join('');
 }
 
 function selectSite(key) {
@@ -298,7 +303,9 @@ function selectSite(key) {
   renderHead();
   renderExport();
   state.steps = [];
-  $('#methods').innerHTML = `<p class="empty-note">${site.type === 3 ? '点「加载爬虫」开始' : 'CMS 站点用「测可用性」'}</p>`;
+  const stop = blocker(site);
+  if (stop) showBlocked(stop);
+  else $('#methods').innerHTML = `<p class="empty-note">${site.type === 3 ? '点「加载爬虫」开始' : 'CMS 站点用「测可用性」'}</p>`;
 }
 
 function renderHead() {
@@ -319,7 +326,7 @@ function renderHead() {
     </div>
     <div class="actions">
       ${s.type === 3
-        ? `<button class="btn primary" onclick="loadSpider()">加载爬虫</button>
+        ? `<button class="btn primary" ${blocker(s) ? 'disabled title="这个站点在测试台里跑不了，原因见下方"' : ''} onclick="loadSpider()">加载爬虫</button>
            <button class="btn" onclick="runAll()">运行全部</button>
            <button class="btn ghost" onclick="closeSession()">停止</button>`
         : `<button class="btn primary" onclick="probeCms()">测可用性</button>`}
@@ -358,6 +365,8 @@ async function loadSpider() {
   const site = state.current;
   if (!site) return toast('先选一个站点');
   if (site.type !== 3) return toast('这不是爬虫站');
+  const stop = blocker(site);
+  if (stop) return showBlocked(stop);
   setSiteState('running', '加载中');
   try {
     const sid = await ensureSession();
@@ -374,7 +383,64 @@ async function loadSpider() {
 }
 
 function showFatal(text) {
-  $('#methods').innerHTML = `<div class="detail" style="border:0"><pre class="pane err">${esc(text)}</pre></div>`;
+  // Java 堆栈只留首行，其余折叠掉 —— 第一行几乎总是真实原因
+  const lines = String(text).split('\n');
+  const head = lines[0];
+  const rest = lines.slice(1).join('\n').trim();
+  $('#methods').innerHTML = `
+    <div class="detail" style="border:0">
+      <pre class="pane err">${esc(head)}</pre>
+      ${rest ? `<details style="margin-top:8px"><summary class="hint" style="cursor:pointer">展开堆栈（${lines.length - 1} 行）</summary><pre class="pane err" style="margin-top:6px">${esc(rest)}</pre></details>` : ''}
+    </div>`;
+}
+
+function showBlocked({title, detail}) {
+  setSiteState('idle', '未测');
+  $('#methods').innerHTML = `
+    <div class="detail" style="border:0">
+      <div style="font-size:13.5px;font-weight:650;margin-bottom:8px">${esc(title)}</div>
+      ${detail.map((line) => `<div class="hint" style="font-size:12.5px;margin:4px 0">${esc(line)}</div>`).join('')}
+    </div>`;
+}
+
+/* ---------------- 可测性判定 ---------------- */
+// 与 SpiderTestSession.validate 保持一致：
+//   csp_      → 必须有 jar，且类名合规
+//   其余      → 路径必须以 .py / .js 结尾（所以 node: 也过不了）
+const KIND = {js: 'js', py: 'py', csp: 'csp · 需 jar', node: 'node · 不支持', cms: 'CMS', other: '?'};
+
+function kindOf(site) {
+  const api = String(site.api || '');
+  if (api.startsWith('csp_')) return 'csp';
+  if (api.startsWith('node:')) return 'node';
+  if (/\.js(\?|$|;)/.test(api)) return 'js';
+  if (/\.py(\?|$|;)/.test(api)) return 'py';
+  if (/^https?:/.test(api)) return 'cms';
+  return 'other';
+}
+
+function blocker(site) {
+  const kind = site.kind || kindOf(site);
+  if (kind === 'csp' && !site.jar) {
+    const same = state.sites.filter((item) => (item.kind || kindOf(item)) === 'csp' && !item.jar).length;
+    const usable = state.sites.filter((item) => ['js', 'py', 'cms'].includes(item.kind || kindOf(item))).length;
+    return {
+      title: '这个站点需要 jar，当前订阅没有提供',
+      detail: [
+        '`csp_` 前缀会强制走 JarLoader，jar 为空就加载不了。',
+        `当前订阅：顶层 spider 为空，站点也没写 jar。`,
+        `同样受影响的站点：${same} / ${state.sites.length} 个。能直接测的（js / py / CMS）：${usable} 个。`,
+        '修法：给订阅顶层补 "spider": "<jar>;md5;<md5>"，或给这个站点单独补 jar。',
+      ],
+    };
+  }
+  if (kind === 'node') {
+    return {
+      title: '测试台不支持 node: 爬虫',
+      detail: ['验证规则只接受 .js / .py / csp_ 三种 api。', '要测这个站，得先拿到它的 .js 版本。'],
+    };
+  }
+  return null;
 }
 
 /* ---------------- 运行 ---------------- */
