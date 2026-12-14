@@ -1,0 +1,28 @@
+<resources>
+    <string name="offline_episode_download_title">Download</string>
+    <string name="offline_episode_subtitle">%1$s · Line %2$s · Quality %3$s · %4$d episodes</string>
+    <string name="offline_episode_mode_all">All</string>
+    <string name="offline_episode_mode_single">Episode</string>
+    <string name="offline_episode_mode_range">Range</string>
+    <string name="offline_episode_select_label">Episode</string>
+    <string name="offline_episode_current_tag">Playing</string>
+    <string name="offline_episode_from">From</string>
+    <string name="offline_episode_to">To</string>
+    <string name="offline_episode_choose">Choose</string>
+    <string name="offline_episode_hint_start_moved">Start moved after the end; the end was cleared. Choose it again.</string>
+    <string name="offline_episode_hint_end_before_start">The end must be at or after the start. Choose it again.</string>
+    <string name="offline_episode_preview_single">Selected episode</string>
+    <string name="offline_episode_preview_all">Whole series</string>
+    <string name="offline_episode_preview_range">Range preview</string>
+    <string name="offline_episode_summary_counts">Total %1$d · New %2$d · In list %3$d</string>
+    <string name="offline_episode_summary_single_queued">Total 1 · In list %1$d</string>
+    <string name="offline_episode_more_chips">… %1$d more</string>
+    <string name="offline_episode_expand">Show all %1$d episodes</string>
+    <string name="offline_episode_collapse">Collapse list</string>
+    <string name="offline_episode_range_note">The range includes both ends; specials count by list position.</string>
+    <string name="offline_episode_download_n">Download %1$d</string>
+    <string name="offline_episode_added">Added %1$d episodes</string>
+    <string name="offline_episode_added_paused">Added %1$d episodes. The series is paused; they will prepare after you resume.</string>
+    <string name="offline_episode_already_in_list">Selected episodes are already in the download list</string>
+    <string name="offline_episode_source_changed">The source changed. Please choose again.</string>
+</resources>

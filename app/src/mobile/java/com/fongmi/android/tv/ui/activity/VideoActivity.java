@@ -33,7 +33,6 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.media3.common.C;
 import androidx.media3.common.DiscMenuState;
 import androidx.media3.common.MediaMetadata;
-import androidx.media3.common.MimeTypes;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
 import androidx.media3.ui.PlayerSeekView;
@@ -65,6 +64,7 @@ import com.fongmi.android.tv.databinding.ActivityVideoBinding;
 import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.event.CastEvent;
 import com.fongmi.android.tv.event.RefreshEvent;
+import com.fongmi.android.tv.download.SeriesDownloadSelection;
 import com.fongmi.android.tv.download.VodSourceFacts;
 import com.fongmi.android.tv.download.VodTargets;
 import com.fongmi.android.tv.impl.CustomTarget;
@@ -103,6 +103,7 @@ import com.fongmi.android.tv.ui.dialog.DanmakuDialog;
 import com.fongmi.android.tv.ui.dialog.DecoderSettingDialog;
 import com.fongmi.android.tv.ui.dialog.EditionDialog;
 import com.fongmi.android.tv.ui.dialog.EpisodeGridDialog;
+import com.fongmi.android.tv.ui.dialog.DownloadEpisodeDialog;
 import com.fongmi.android.tv.ui.dialog.EpisodeListDialog;
 import com.fongmi.android.tv.ui.dialog.InfoDialog;
 import com.fongmi.android.tv.ui.dialog.ParseDialog;
@@ -123,16 +124,12 @@ import com.fongmi.android.tv.utils.Traffic;
 import com.fongmi.android.tv.utils.Util;
 import com.fongmi.download.DownloadPlan;
 import com.fongmi.download.DownloadPolicy;
-import com.fongmi.download.DownloadRejection;
 import com.fongmi.download.DownloadTarget;
-import com.fongmi.download.OfflineDownloads;
 import com.fongmi.download.OfflineSeriesDownloads;
 import com.github.catvod.utils.UriUtil;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import org.greenrobot.eventbus.Subscribe;
 import org.greenrobot.eventbus.ThreadMode;
 
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -386,7 +383,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     protected void initEvent() {
         mBinding.name.setOnClickListener(view -> onName());
         mBinding.more.setOnClickListener(view -> onMore());
-        mBinding.downloadSeries.setOnClickListener(view -> onSeriesDownload());
+        mBinding.downloadEpisodes.setOnClickListener(view -> openDownloadSelection());
         mBinding.actor.setOnClickListener(view -> onActor());
         mBinding.content.setOnClickListener(view -> onContent());
         mBinding.reverse.setOnClickListener(view -> onReverse());
@@ -424,7 +421,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         mBinding.control.action.discMenu.setOnClickListener(this::onDiscMenu);
         mBinding.control.action.discMenu.setOnLongClickListener(this::onDiscMenuLong);
         mBinding.control.action.episodes.setOnClickListener(view -> onEpisodes());
-        mBinding.control.action.download.setOnClickListener(view -> onDownload());
+        mBinding.control.action.download.setOnClickListener(view -> openDownloadSelection());
         mBinding.control.action.nativePlay.setOnClickListener(view -> onNativePlayback());
         mBinding.control.action.speed.setOnLongClickListener(view -> onSpeedLong());
         mBinding.control.action.ending.setOnLongClickListener(view -> onEndingReset());
@@ -973,7 +970,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         mBinding.reverse.setVisibility(items.size() < 2 ? View.GONE : View.VISIBLE);
         mBinding.episode.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
         mBinding.more.setVisibility(items.size() < 10 ? View.GONE : View.VISIBLE);
-        mBinding.downloadSeries.setVisibility(items.size() < 2 ? View.GONE : View.VISIBLE);
+        mBinding.downloadEpisodes.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
         mEpisodeAdapter.addAll(items);
     }
 
@@ -1028,150 +1025,84 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         CastDialog.create(player()).history(mHistory).show(this);
     }
 
-    private void onDownload() {
+    private void openDownloadSelection() {
         if (isWebPlaybackActive()) {
             Notify.show(R.string.offline_download_unsupported_source);
             return;
         }
-        if (service() == null || !isNativePlaybackCurrent()) {
-            Notify.show(R.string.offline_download_unavailable);
+        VodPlaybackController.SeriesDownloadSnapshot snapshot = mVod.createSeriesDownloadSnapshot();
+        if (snapshot == null || snapshot.episodes().isEmpty()) {
+            Notify.show(R.string.offline_series_download_unavailable);
             return;
         }
-        EpisodeRef ref = mVod.getDownloadTarget();
-        DownloadTarget target = VodTargets.of(ref);
-        PlaySpec spec;
-        DownloadPlan plan;
-        try {
-            spec = ref == null ? null : player().getResolvedPlaySpec(ref);
-            plan = DownloadPolicy.create(target, VodSourceFacts.of(spec, isLivePlayback()));
-        } catch (RuntimeException e) {
-            Notify.show(R.string.offline_download_unsupported_source);
-            return;
-        }
-        if (plan.getRejection() != null) {
-            Notify.show(downloadRejection(plan.getRejection()));
-            return;
-        }
-        confirmDownload(plan);
-    }
-
-    private int downloadRejection(DownloadRejection rejection) {
-        return switch (rejection) {
-            case NOT_RESOLVED -> R.string.offline_download_unresolved;
-            case LIVE -> R.string.offline_download_live;
-            case DRM -> R.string.offline_download_drm;
-            case UNSUPPORTED_SOURCE -> R.string.offline_download_unsupported_source;
-            case UNSUPPORTED_MULTIPLE -> R.string.offline_download_unsupported_multiple;
-            case UNSUPPORTED_FORMAT -> R.string.offline_download_unsupported_format;
-            default -> R.string.offline_download_unavailable;
-        };
-    }
-
-    private void confirmDownload(DownloadPlan plan) {
-        DownloadTarget target = plan.getTarget();
-        String line = target.getLineName().isEmpty() ? getString(R.string.offline_download_default_line) : target.getLineName();
-        String quality = target.getQualityName().isEmpty() ? getString(R.string.offline_download_default_quality) : target.getQualityName();
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.offline_download_title)
-                .setIcon(R.drawable.ic_control_download)
-                .setMessage(getString(R.string.offline_download_message, target.getDisplayTitle(), line, quality, downloadSource(plan.getMimeType())))
-                .setNegativeButton(R.string.dialog_negative, null)
-                .setPositiveButton(R.string.offline_download, (dialog, which) -> enqueueDownload(plan))
-                .show();
-    }
-
-    private String downloadSource(String mimeType) {
-        if (MimeTypes.APPLICATION_M3U8.equalsIgnoreCase(mimeType)) return getString(R.string.offline_download_source_hls);
-        if (MimeTypes.VIDEO_MP4.equalsIgnoreCase(mimeType)) return getString(R.string.offline_download_source_mp4);
-        return getString(R.string.offline_download_source_direct);
-    }
-
-    private void enqueueDownload(DownloadPlan plan) {
-        DownloadPlan current = revalidateDownload(plan.getTarget());
-        if (current == null || current.getRejection() != null) {
-            Notify.show(current == null ? R.string.offline_download_unresolved : downloadRejection(current.getRejection()));
-            return;
-        }
-        DownloadTarget target = current.getTarget();
-        registerSingleDownload(current);
-        try {
-            OfflineDownloads.get(this).enqueue(target.getId(), target.getDisplayTitle(), current.getUri(), current.getMimeType(), current.getHeaders(), error -> {
-                OfflineSeriesDownloads.recordSingleResult(getApplicationContext(), target.getGroupId(), target.getId(), error == null);
-                if (isFinishing() || isDestroyed()) return;
-                if (error == null) {
-                    Notify.show(R.string.offline_download_queued);
-                } else {
-                    Notify.show(R.string.offline_download_failed);
-                }
-            });
-        } catch (RuntimeException e) {
-            Notify.show(R.string.offline_download_failed);
-        }
+        int currentIndex = SeriesDownloadSelection.indexOf(snapshot, mVod.getDownloadTarget());
+        if (currentIndex < 0) currentIndex = SeriesDownloadSelection.indexOf(snapshot, snapshot.currentTarget());
+        if (currentIndex < 0) currentIndex = 0;
+        DownloadEpisodeDialog.show(this, snapshot, currentIndex, indices -> submitDownloadSelection(snapshot, indices));
     }
 
     /**
-     * Registers a single download under its real group, line and quality so the group view and the
-     * pause/resume/retry business layer can see it exactly like a whole-series episode. The source
-     * context stays original identity only; the resolved URL and headers remain in media3.
+     * Submits the subset chosen in the sheet against the snapshot captured when the sheet opened.
+     * Returns true when the sheet should close, false to keep it open for another attempt.
      */
-    private void registerSingleDownload(DownloadPlan plan) {
-        DownloadTarget target = plan.getTarget();
-        if (target == null) return;
-        try {
-            VodPlaybackController.SeriesDownloadSnapshot snapshot = mVod.createSeriesDownloadSnapshot();
-            if (snapshot != null) {
-                for (VodPlaybackController.SeriesDownloadEpisode item : snapshot.episodes()) {
-                    DownloadTarget itemTarget = VodTargets.of(item.target());
-                    if (itemTarget == null || !itemTarget.getId().equals(target.getId())) continue;
-                    OfflineSeriesDownloads.Batch batch = new OfflineSeriesDownloads.Batch(
-                            target.getGroupId(), snapshot.title(), snapshot.subscriptionUrl(), snapshot.siteKey(),
-                            snapshot.lineKey(), seriesLineLabel(snapshot), seriesQualityLabel(snapshot),
-                            snapshot.qualityPosition(), snapshot.builtin(), snapshot.useParse(),
-                            List.of(new OfflineSeriesDownloads.Episode(itemTarget, item.sourceId(), null)), snapshot.site());
-                    OfflineSeriesDownloads.registerSingle(getApplicationContext(), batch);
-                    return;
+    private boolean submitDownloadSelection(VodPlaybackController.SeriesDownloadSnapshot opened, @NonNull List<Integer> indices) {
+        if (isWebPlaybackActive()) {
+            Notify.show(R.string.offline_download_unsupported_source);
+            return true;
+        }
+        if (mVod.createSeriesDownloadSnapshot() == null) {
+            Notify.show(R.string.offline_series_download_unavailable);
+            return true;
+        }
+        if (!mVod.matchesSeriesDownloadSource(opened)) {
+            Notify.show(R.string.offline_episode_source_changed);
+            return true;
+        }
+        DownloadTarget active = VodTargets.of(mVod.getDownloadTarget());
+        DownloadTarget playing = VodTargets.of(opened.currentTarget());
+        DownloadPlan plan = null;
+        if (active != null && playing != null && active.getId().equals(playing.getId())) {
+            for (int index : indices) {
+                DownloadTarget target = SeriesDownloadSelection.targetAt(opened, index);
+                if (target != null && target.getId().equals(playing.getId())) {
+                    plan = currentSeriesPlan(playing);
+                    break;
                 }
             }
-            // The selection can differ from the playing episode. Register the exact group, but
-            // do not attach source details from a different line or quality.
-            String line = target.getLineName().isEmpty()
-                    ? getString(R.string.offline_download_default_line) : target.getLineName();
-            String quality = target.getQualityName().isEmpty()
-                    ? getString(R.string.offline_download_default_quality) : target.getQualityName();
-            OfflineSeriesDownloads.Batch batch = new OfflineSeriesDownloads.Batch(
-                    target.getGroupId(), target.getVodName(), VodConfig.getUrl(), target.getSiteKey(),
-                    target.getLineKey(), line, quality, parseQualityPosition(target.getQualityKey()),
-                    false, false, List.of(new OfflineSeriesDownloads.Episode(target, "", null)), null);
-            OfflineSeriesDownloads.registerSingle(getApplicationContext(), batch);
-        } catch (RuntimeException ignored) {
-            // A single download must still work if only the optional group bookkeeping fails.
         }
-    }
-
-    private int parseQualityPosition(String value) {
-        if (value == null || value.trim().isEmpty()) return 0;
-        try {
-            return Math.max(0, Integer.parseInt(value.trim()));
-        } catch (NumberFormatException ignored) {
-            return 0;
+        OfflineSeriesDownloads.Batch batch = SeriesDownloadSelection.buildBatch(opened, indices, plan,
+                seriesLineLabel(opened), seriesQualityLabel(opened));
+        if (batch == null) {
+            Notify.show(R.string.offline_series_download_unavailable);
+            return true;
         }
-    }
-
-    /**
-     * Rebuilds the plan from the player's current final spec. Returns null if the confirmed
-     * episode is no longer the one playing, so a selection/fallback/preload change between the
-     * confirmation and the tap cannot silently enqueue different content.
-     */
-    private DownloadPlan revalidateDownload(DownloadTarget confirmed) {
-        if (service() == null || !isNativePlaybackCurrent()) return null;
-        EpisodeRef ref = mVod.getDownloadTarget();
-        DownloadTarget target = VodTargets.of(ref);
-        if (target == null || !target.equals(confirmed)) return null;
+        OfflineSeriesDownloads.StartResult result;
         try {
-            return DownloadPolicy.create(target, VodSourceFacts.of(player().getResolvedPlaySpec(ref), isLivePlayback()));
+            result = OfflineSeriesDownloads.startWithResult(getApplicationContext(), batch);
         } catch (RuntimeException e) {
-            return null;
+            Notify.show(R.string.offline_series_download_failed);
+            return false;
         }
+        if (!result.accepted()) {
+            Notify.show(R.string.offline_series_download_failed);
+            return false;
+        }
+        if (result.added() > 0) {
+            Notify.show(result.paused()
+                    ? getString(R.string.offline_episode_added_paused, result.added())
+                    : getString(R.string.offline_episode_added, result.added()));
+        } else {
+            Notify.show(R.string.offline_episode_already_in_list);
+        }
+        return true;
+    }
+
+    private String seriesLineLabel(VodPlaybackController.SeriesDownloadSnapshot snapshot) {
+        return snapshot.lineLabel().isEmpty() ? getString(R.string.offline_download_default_line) : snapshot.lineLabel();
+    }
+
+    private String seriesQualityLabel(VodPlaybackController.SeriesDownloadSnapshot snapshot) {
+        return snapshot.qualityLabel().isEmpty() ? getString(R.string.offline_download_default_quality) : snapshot.qualityLabel();
     }
 
     private void onInfo() {
@@ -1360,64 +1291,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     private void onEpisodes() {
         EpisodeListDialog.create()
                 .episodes(mEpisodeAdapter.getItems())
-                .onSeriesDownload(mEpisodeAdapter.getItems().size() < 2 ? null : this::onSeriesDownload)
+                .onDownload(this::openDownloadSelection)
                 .show(this);
-    }
-
-    private void onSeriesDownload() {
-        VodPlaybackController.SeriesDownloadSnapshot snapshot = mVod.createSeriesDownloadSnapshot();
-        if (snapshot == null) {
-            Notify.show(R.string.offline_series_download_unavailable);
-            return;
-        }
-        confirmSeriesDownload(snapshot);
-    }
-
-    private void confirmSeriesDownload(VodPlaybackController.SeriesDownloadSnapshot snapshot) {
-        String title = snapshot.title().isEmpty() ? getString(R.string.offline_series_download_title) : snapshot.title();
-        String line = seriesLineLabel(snapshot);
-        String quality = seriesQualityLabel(snapshot);
-        new MaterialAlertDialogBuilder(this)
-                .setTitle(R.string.offline_series_download_title)
-                .setIcon(R.drawable.ic_control_download)
-                .setMessage(getString(R.string.offline_series_download_message, title, line, quality, snapshot.episodes().size()))
-                .setNegativeButton(R.string.dialog_negative, null)
-                .setPositiveButton(R.string.offline_series_download_action, (dialog, which) -> enqueueSeriesDownload(snapshot))
-                .show();
-    }
-
-    private void enqueueSeriesDownload(VodPlaybackController.SeriesDownloadSnapshot snapshot) {
-        List<VodPlaybackController.SeriesDownloadEpisode> source = snapshot.episodes();
-        List<OfflineSeriesDownloads.Episode> episodes = new ArrayList<>(source.size());
-        DownloadTarget current = VodTargets.of(snapshot.currentTarget());
-        for (VodPlaybackController.SeriesDownloadEpisode item : source) {
-            DownloadTarget target = VodTargets.of(item.target());
-            if (target == null) continue;
-            DownloadPlan plan = current != null && current.getId().equals(target.getId()) ? currentSeriesPlan(target) : null;
-            episodes.add(new OfflineSeriesDownloads.Episode(target, item.sourceId(), plan));
-        }
-        if (episodes.isEmpty()) {
-            Notify.show(R.string.offline_series_download_unavailable);
-            return;
-        }
-        String id = episodes.get(0).target().getGroupId();
-        OfflineSeriesDownloads.Batch batch = new OfflineSeriesDownloads.Batch(id, snapshot.title(), snapshot.subscriptionUrl(), snapshot.siteKey(), snapshot.lineKey(), seriesLineLabel(snapshot), seriesQualityLabel(snapshot), snapshot.qualityPosition(), snapshot.builtin(), snapshot.useParse(), episodes, snapshot.site());
-        boolean accepted;
-        try {
-            accepted = OfflineSeriesDownloads.start(getApplicationContext(), batch);
-        } catch (RuntimeException e) {
-            Notify.show(R.string.offline_series_download_failed);
-            return;
-        }
-        Notify.show(accepted ? R.string.offline_series_download_started : R.string.offline_series_download_duplicate);
-    }
-
-    private String seriesLineLabel(VodPlaybackController.SeriesDownloadSnapshot snapshot) {
-        return snapshot.lineLabel().isEmpty() ? getString(R.string.offline_download_default_line) : snapshot.lineLabel();
-    }
-
-    private String seriesQualityLabel(VodPlaybackController.SeriesDownloadSnapshot snapshot) {
-        return snapshot.qualityLabel().isEmpty() ? getString(R.string.offline_download_default_quality) : snapshot.qualityLabel();
     }
 
     /**

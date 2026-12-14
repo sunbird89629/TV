@@ -14,7 +14,7 @@
         android:layout_marginStart="12dp"
         android:layout_marginTop="12dp"
         android:layout_marginEnd="12dp"
-        android:text="@string/offline_series_download_action"
+        android:text="@string/offline_download"
         android:textAllCaps="false"
         android:visibility="gone"
         app:icon="@drawable/ic_control_download"

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="dlg_white">#FFFFFFFF</color>
+    <color name="dlg_black">#FF0A0A0A</color>
+    <color name="dlg_secondary">#FF6C6C6C</color>
+    <color name="dlg_track">#FFECECEC</color>
+    <color name="dlg_red">#FFCD0000</color>
+    <dimen name="dlg_touch">44dp</dimen>
+
+    <style name="Theme.FongMi.DownloadPicker" parent="Theme.Material3.Light.Dialog.Alert" />
+</resources>

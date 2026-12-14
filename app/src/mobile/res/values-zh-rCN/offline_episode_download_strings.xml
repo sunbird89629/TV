@@ -1,0 +1,28 @@
+<resources>
+    <string name="offline_episode_download_title">下载</string>
+    <string name="offline_episode_subtitle">%1$s · 线路 %2$s · 画质 %3$s · 共 %4$d 集</string>
+    <string name="offline_episode_mode_all">整部</string>
+    <string name="offline_episode_mode_single">指定集</string>
+    <string name="offline_episode_mode_range">区间</string>
+    <string name="offline_episode_select_label">选集</string>
+    <string name="offline_episode_current_tag">当前播放</string>
+    <string name="offline_episode_from">从</string>
+    <string name="offline_episode_to">到</string>
+    <string name="offline_episode_choose">请选择</string>
+    <string name="offline_episode_hint_start_moved">起点已移到终点之后，终点已清除，请重新选择</string>
+    <string name="offline_episode_hint_end_before_start">终点必须在起点或其后，请重新选择</string>
+    <string name="offline_episode_preview_single">已选单集</string>
+    <string name="offline_episode_preview_all">整部剧</string>
+    <string name="offline_episode_preview_range">区间预览</string>
+    <string name="offline_episode_summary_counts">共 %1$d 集 · 新增 %2$d 集 · 已在队列 %3$d 集</string>
+    <string name="offline_episode_summary_single_queued">共 1 集 · 已在队列 %1$d 集</string>
+    <string name="offline_episode_more_chips">… 另有 %1$d 集</string>
+    <string name="offline_episode_expand">展开完整清单（%1$d 集）</string>
+    <string name="offline_episode_collapse">收起完整清单</string>
+    <string name="offline_episode_range_note">区间含起止两端；中章、番外按列表位置计数</string>
+    <string name="offline_episode_download_n">下载 %1$d 集</string>
+    <string name="offline_episode_added">已添加 %1$d 集</string>
+    <string name="offline_episode_added_paused">已添加 %1$d 集，剧组已暂停，继续后开始准备</string>
+    <string name="offline_episode_already_in_list">所选剧集已在下载列表</string>
+    <string name="offline_episode_source_changed">线路、画质或来源已变化，请重新选择</string>
+</resources>

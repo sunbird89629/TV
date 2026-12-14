@@ -24,7 +24,7 @@ public class EpisodeListDialog extends BaseSideSheetDialog implements EpisodeAda
     private DialogEpisodeListBinding binding;
     private EpisodeAdapter adapter;
     private List<Episode> episodes;
-    private Runnable seriesDownload;
+    private Runnable downloadAction;
 
     public static EpisodeListDialog create() {
         return new EpisodeListDialog();
@@ -35,8 +35,8 @@ public class EpisodeListDialog extends BaseSideSheetDialog implements EpisodeAda
         return this;
     }
 
-    public EpisodeListDialog onSeriesDownload(@Nullable Runnable listener) {
-        this.seriesDownload = listener;
+    public EpisodeListDialog onDownload(@Nullable Runnable listener) {
+        this.downloadAction = listener;
         return this;
     }
 
@@ -63,7 +63,7 @@ public class EpisodeListDialog extends BaseSideSheetDialog implements EpisodeAda
         setRecyclerView();
         adapter.addAll(episodes);
         binding.recycler.scrollToPosition(adapter.getPosition());
-        setSeriesDownload();
+        setDownload();
     }
 
     private void setRecyclerView() {
@@ -72,13 +72,13 @@ public class EpisodeListDialog extends BaseSideSheetDialog implements EpisodeAda
         binding.recycler.setAdapter(adapter = new EpisodeAdapter(this, ViewType.GRID));
     }
 
-    private void setSeriesDownload() {
-        Runnable listener = seriesDownload;
+    private void setDownload() {
+        Runnable listener = downloadAction;
         binding.seriesDownload.setVisibility(listener == null || episodes.isEmpty() ? View.GONE : View.VISIBLE);
         if (listener == null) return;
-        binding.seriesDownload.setText(getString(R.string.offline_series_download_action_count, episodes.size()));
+        binding.seriesDownload.setText(R.string.offline_download);
         binding.seriesDownload.setOnClickListener(view -> {
-            Runnable action = seriesDownload;
+            Runnable action = downloadAction;
             if (action == null) return;
             dismiss();
             action.run();

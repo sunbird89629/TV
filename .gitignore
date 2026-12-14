@@ -64,3 +64,9 @@ __pycache__/
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Kotlin/Java unit tests for the download module are tracked explicitly.
+!download/src/test/
+!download/src/test/java/
+!download/src/test/java/com/fongmi/download/
+!download/src/test/java/com/fongmi/download/*

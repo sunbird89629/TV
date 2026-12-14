@@ -25,6 +25,7 @@ import com.github.catvod.utils.Trans;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 public class VodPlaybackController {
@@ -136,6 +137,26 @@ public class VodPlaybackController {
         if (episodes.isEmpty()) return null;
         String qualityLabel = first.qualityName();
         return new SeriesDownloadSnapshot(title, subscriptionUrl, host.getVodKey(), flag.getFlag(), flag.getShow(), qualityLabel, qualityPosition, state.isBuiltin(), state.isUseParse(), episodes, getDownloadTarget(), site.isEmpty() ? null : site);
+    }
+
+    /**
+     * Source identity check for an opened selection sheet. Background appends to the episode list
+     * keep the initial snapshot, but a subscription, site, line, quality or playback-mode change
+     * requires the user to reopen the selection.
+     */
+    public boolean matchesSeriesDownloadSource(@Nullable SeriesDownloadSnapshot opened) {
+        if (opened == null) return false;
+        SeriesDownloadSnapshot current = createSeriesDownloadSnapshot();
+        if (current == null) return false;
+        return Objects.equals(opened.subscriptionUrl(), current.subscriptionUrl())
+                && Objects.equals(opened.siteKey(), current.siteKey())
+                && Objects.equals(opened.lineKey(), current.lineKey())
+                && Objects.equals(opened.lineLabel(), current.lineLabel())
+                && Objects.equals(opened.qualityLabel(), current.qualityLabel())
+                && opened.qualityPosition() == current.qualityPosition()
+                && opened.builtin() == current.builtin()
+                && opened.useParse() == current.useParse()
+                && opened.site() == current.site();
     }
 
     public record SeriesDownloadSnapshot(String title, String subscriptionUrl, String siteKey, String lineKey, String lineLabel, String qualityLabel, int qualityPosition, boolean builtin, boolean useParse, List<SeriesDownloadEpisode> episodes, @Nullable EpisodeRef currentTarget, @Nullable Site site) {

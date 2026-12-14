@@ -103,24 +103,171 @@ public final class OfflineSeriesDownloads {
      * already preparing or the arguments are unusable.
      */
     public static boolean start(Context context, Batch batch) {
+        return startWithResult(context, batch).accepted();
+    }
+
+    /**
+     * Starts one batch and reports how the selected episodes were classified. Must be called on
+     * the main thread.
+     *
+     * <p>New and re-approved (previously removed) episodes are persisted first. When the group is
+     * paused they wait in the paused queue; when the group is still preparing they are merged into
+     * the rerun attempt instead of being rejected. Existing tasks, true failures and terminal skips
+     * stay in the list without being resolved again.</p>
+     */
+    public static StartResult startWithResult(Context context, Batch batch) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             throw new IllegalStateException("OfflineSeriesDownloads.start must be called on the main thread");
         }
-        if (context == null || batch == null || batch.id().trim().isEmpty() || batch.episodes().isEmpty()) return false;
+        if (context == null || batch == null || batch.id().trim().isEmpty() || batch.episodes().isEmpty()) {
+            return new StartResult(false, 0, 0, 0, false, false);
+        }
         String key = batch.id().trim();
-        if (PREPARING.contains(key)) return false;
-        // Persist the approved snapshot before the worker starts so a process stop cannot lose
-        // episodes that were approved but not yet enqueued.
         OfflineSeriesStore store = store(context);
         OfflineDownloads downloads = downloads(context);
-        if (downloads != null) downloads.clearRemoved(ids(batch));
-        Map<String, Long> removals = OfflineDownloads.captureRemovalEpochs(ids(batch));
-        save(store, series(batch, initialStates(downloads, batch), removals), batch);
-        if (isPaused(store, key)) {
-            PAUSED_BATCHES.merge(key, attempt(key, batch), OfflineSeriesDownloads::mergeAttempts);
-            return true;
+        List<String> ids = ids(batch);
+        LinkedHashMap<String, OfflineSelectionRules.Bucket> buckets = classify(store, downloads, key, ids);
+        int added = 0;
+        int existing = 0;
+        int failed = 0;
+        List<Episode> process = new ArrayList<>();
+        for (Episode episode : batch.episodes()) {
+            OfflineSelectionRules.Bucket bucket = buckets.get(episode.target().getId());
+            if (bucket == null) bucket = OfflineSelectionRules.Bucket.NEW;
+            if (OfflineSelectionRules.shouldPrepare(bucket)) {
+                process.add(episode);
+                added++;
+            } else {
+                existing++;
+                if (bucket == OfflineSelectionRules.Bucket.FAILED) failed++;
+            }
         }
-        return submit(context, key, batch);
+        // Persist the approved snapshot before any worker starts so a process stop cannot lose
+        // episodes that were approved but not yet enqueued.
+        if (downloads != null) downloads.clearRemoved(ids);
+        Map<String, Long> removals = OfflineDownloads.captureRemovalEpochs(ids);
+        save(store, series(batch, initialStates(downloads, batch), removals), batch);
+        boolean paused = isPaused(store, key);
+        if (process.isEmpty()) {
+            return new StartResult(true, added, existing, failed, false, paused);
+        }
+        Batch processBatch = process.size() == batch.episodes().size() ? batch : subset(batch, process);
+        if (paused) {
+            PAUSED_BATCHES.merge(key, attempt(key, processBatch), OfflineSeriesDownloads::mergeAttempts);
+            return new StartResult(true, added, existing, failed, false, true);
+        }
+        if (PREPARING.contains(key)) {
+            // The active worker keeps its snapshot; the newer request runs after it finishes.
+            RERUN.merge(key, attempt(key, processBatch), OfflineSeriesDownloads::mergeAttempts);
+            return new StartResult(true, added, existing, failed, true, false);
+        }
+        boolean submitted = submit(context, key, processBatch);
+        return new StartResult(submitted, submitted ? added : 0, submitted ? existing : 0,
+                submitted ? failed : 0, false, false);
+    }
+
+    /**
+     * Classifies the selected episodes for the selection preview. Main thread only. Counts match
+     * {@link #startWithResult(Context, Batch)}: added counts new or previously removed episodes;
+     * existing includes usable, busy, failed and skipped episodes already in the list.
+     */
+    public static SelectionSummary inspect(Context context, @Nullable String groupId, @Nullable List<String> episodeIds) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            throw new IllegalStateException("OfflineSeriesDownloads.inspect must be called on the main thread");
+        }
+        String key = normalize(groupId);
+        List<String> ids = ids(episodeIds);
+        OfflineSeriesStore store = store(context);
+        OfflineDownloads downloads = downloads(context);
+        LinkedHashMap<String, OfflineSelectionRules.Bucket> buckets = classify(store, downloads, key, ids);
+        List<SelectionEntry> entries = new ArrayList<>(ids.size());
+        int added = 0;
+        int existing = 0;
+        int failed = 0;
+        for (String id : ids) {
+            OfflineSelectionRules.Bucket bucket = buckets.getOrDefault(id, OfflineSelectionRules.Bucket.NEW);
+            entries.add(new SelectionEntry(id, bucket));
+            if (OfflineSelectionRules.shouldPrepare(bucket)) {
+                added++;
+            } else {
+                existing++;
+                if (bucket == OfflineSelectionRules.Bucket.FAILED) failed++;
+            }
+        }
+        return new SelectionSummary(List.copyOf(entries), ids.size(), added, existing, failed);
+    }
+
+    private static LinkedHashMap<String, OfflineSelectionRules.Bucket> classify(
+            @Nullable OfflineSeriesStore store, @Nullable OfflineDownloads downloads,
+            String groupId, List<String> ids) {
+        LinkedHashMap<String, OfflineSelectionRules.Bucket> result = new LinkedHashMap<>();
+        List<String> unique = ids(ids);
+        if (unique.isEmpty()) return result;
+        Map<String, Integer> media = null;
+        if (downloads != null) {
+            try {
+                media = downloads.seriesStates(unique);
+            } catch (RuntimeException ignored) {
+                media = null;
+            }
+        }
+        Map<String, OfflineSeriesStore.State> stored = new HashMap<>();
+        OfflineSeriesStore.Series group = store == null ? null : findGroup(store, groupId);
+        if (group != null) {
+            for (OfflineSeriesStore.Episode episode : group.episodes()) {
+                stored.put(episode.id(), episode.state());
+            }
+        }
+        boolean groupPaused = isPaused(store, groupId);
+        boolean groupPreparing = PREPARING.contains(groupId);
+        for (String id : unique) {
+            boolean removed = false;
+            if (store != null) {
+                try {
+                    removed = store.isRemoved(groupId, id);
+                } catch (RuntimeException ignored) {
+                    removed = false;
+                }
+            }
+            if (!removed && downloads != null) {
+                try {
+                    removed = downloads.isRemoved(id);
+                } catch (RuntimeException ignored) {
+                    removed = false;
+                }
+            }
+            OfflineSelectionRules.RecordState record = recordState(media == null ? null : media.get(id));
+            OfflineSelectionRules.StoreState storeState = storeState(stored.get(id));
+            result.put(id, OfflineSelectionRules.classify(record, storeState, removed, groupPaused, groupPreparing));
+        }
+        return result;
+    }
+
+    private static OfflineSelectionRules.RecordState recordState(@Nullable Integer code) {
+        if (code == null) return OfflineSelectionRules.RecordState.NONE;
+        return switch (code) {
+            case OfflineDownloads.SERIES_FAILED -> OfflineSelectionRules.RecordState.FAILED;
+            case OfflineDownloads.SERIES_BUSY -> OfflineSelectionRules.RecordState.BUSY;
+            case OfflineDownloads.SERIES_REMOVING -> OfflineSelectionRules.RecordState.REMOVING;
+            case OfflineDownloads.SERIES_REUSABLE -> OfflineSelectionRules.RecordState.USABLE;
+            default -> OfflineSelectionRules.RecordState.NONE;
+        };
+    }
+
+    private static OfflineSelectionRules.StoreState storeState(@Nullable OfflineSeriesStore.State state) {
+        if (state == null) return OfflineSelectionRules.StoreState.NONE;
+        return switch (state) {
+            case PENDING -> OfflineSelectionRules.StoreState.PENDING;
+            case QUEUED -> OfflineSelectionRules.StoreState.QUEUED;
+            case FAILED -> OfflineSelectionRules.StoreState.FAILED;
+            case SKIPPED -> OfflineSelectionRules.StoreState.SKIPPED;
+        };
+    }
+
+    private static Batch subset(Batch source, List<Episode> episodes) {
+        return new Batch(source.id(), source.title(), source.subscriptionUrl(), source.siteKey(),
+                source.lineKey(), source.lineLabel(), source.qualityLabel(), source.qualityPosition(),
+                source.builtin(), source.useParse(), episodes, source.sourceBinding());
     }
 
     /**
@@ -228,7 +375,9 @@ public final class OfflineSeriesDownloads {
         if (pending.isEmpty()) return;
         Batch batch = storedBatch(store, key, pending);
         Batch retained = selectEpisodes(paused, pending);
-        if (retained != null) batch = batch == null ? retained : mergeBatches(batch, retained);
+        // The persisted snapshot carries the current site binding; the in-memory one keeps
+        // currentPlan for the playing episode, so retained stays first for episode order.
+        if (retained != null) batch = batch == null ? retained : mergeBatches(retained, batch);
         if (batch != null) submit(context, key, batch);
     }
 
@@ -364,39 +513,6 @@ public final class OfflineSeriesDownloads {
         submit(context, key, batch);
     }
 
-    /**
-     * Registers a user's single-episode download under its real group id and line/quality, using
-     * the same store and source context as a whole-series download. This makes a later group view,
-     * pause, resume or retry see the episode without merging unrelated records by title.
-     *
-     * @return {@code true} when a group row was available to store.
-     */
-    public static boolean registerSingle(Context context, Batch batch) {
-        if (!isMain()) {
-            MAIN.post(() -> registerSingle(context, batch));
-            return false;
-        }
-        if (context == null || batch == null || batch.id().trim().isEmpty() || batch.episodes().isEmpty()) return false;
-        OfflineSeriesStore store = store(context);
-        if (store == null) return false;
-        OfflineDownloads downloads = downloads(context);
-        Map<String, Integer> states = initialStates(downloads, batch);
-        if (downloads != null) downloads.clearRemoved(ids(batch));
-        OfflineSeriesStore.Series group = series(batch, states, Map.of());
-        if (batch.episodes().get(0).sourceId().isEmpty()) store.save(group);
-        else save(store, group, batch);
-        return true;
-    }
-
-    /** Updates the bookkeeping after a registered single download was accepted or failed. */
-    public static void recordSingleResult(Context context, String groupId, String episodeId, boolean queued) {
-        OfflineSeriesStore store = store(context);
-        if (store == null || store.isRemoved(groupId, episodeId)) return;
-        update(store, groupId, episodeId,
-                queued ? OfflineSeriesStore.State.QUEUED : OfflineSeriesStore.State.FAILED,
-                queued ? null : OfflineSeriesStore.Reason.PREPARATION_FAILED);
-    }
-
     private static boolean submit(Context context, String key, Batch batch) {
         return submit(context, key, attempt(key, batch));
     }
@@ -459,10 +575,13 @@ public final class OfflineSeriesDownloads {
     /**
      * Merge queued rerun requests instead of overwriting them. A retry subset must not hide a
      * pending resume, and the episode order in the current batch is kept; only new ids append.
+     * Batches whose source identity differs are never mixed: the newer submission replaces the
+     * stale attempt's metadata.
      */
     private static Batch mergeBatches(Batch first, Batch second) {
         if (first == null) return second;
         if (second == null || !first.id().equals(second.id())) return second == null ? first : second;
+        if (!sameSource(first, second)) return second;
         Map<String, Episode> episodes = new LinkedHashMap<>();
         for (Episode episode : first.episodes()) episodes.putIfAbsent(episode.target().getId(), episode);
         for (Episode episode : second.episodes()) episodes.putIfAbsent(episode.target().getId(), episode);
@@ -471,9 +590,24 @@ public final class OfflineSeriesDownloads {
                 second.builtin(), second.useParse(), new ArrayList<>(episodes.values()), second.sourceBinding());
     }
 
+    private static boolean sameSource(Batch first, Batch second) {
+        return OfflineSelectionRules.sameSource(
+                new OfflineSelectionRules.SourceKey(first.subscriptionUrl(), first.siteKey(), first.lineKey(),
+                        first.qualityPosition(), first.builtin(), first.useParse()),
+                new OfflineSelectionRules.SourceKey(second.subscriptionUrl(), second.siteKey(), second.lineKey(),
+                        second.qualityPosition(), second.builtin(), second.useParse()));
+    }
+
     private static Attempt mergeAttempts(Attempt first, Attempt second) {
         if (first == null) return second;
         if (second == null) return first;
+        String key = second.batch().id();
+        if (!sameSource(first.batch(), second.batch())) {
+            // The old worker must stop using its stale site binding; the newer attempt starts
+            // under a fresh epoch after the invalidation bump.
+            invalidateAttempt(key);
+            return new Attempt(second.batch(), epoch(key));
+        }
         return new Attempt(mergeBatches(first.batch(), second.batch()), Math.max(first.epoch(), second.epoch()));
     }
 
@@ -1104,6 +1238,22 @@ public final class OfflineSeriesDownloads {
         }
     }
 
+    /** One selected episode and how it will be counted on confirmation. */
+    public record SelectionEntry(String id, OfflineSelectionRules.Bucket bucket) {
+    }
+
+    /**
+     * Preview summary for a selected episode list. {@code added} counts new or re-approved removed
+     * episodes; {@code existing} counts reusable, busy, failed and skipped episodes already in the
+     * list; {@code failed} is the failed subset of existing.
+     */
+    public record SelectionSummary(List<SelectionEntry> entries, int total, int added, int existing, int failed) {
+    }
+
+    /** Outcome of a selection submission. */
+    public record StartResult(boolean accepted, int added, int existing, int failed, boolean deferred, boolean paused) {
+    }
+
     /** One episode in the approved snapshot. */
     public record Episode(DownloadTarget target, String sourceId, @Nullable DownloadPlan currentPlan) {
 
@@ -1139,7 +1289,14 @@ public final class OfflineSeriesDownloads {
             lineKey = lineKey == null ? "" : lineKey;
             lineLabel = lineLabel == null ? "" : lineLabel;
             qualityLabel = qualityLabel == null ? "" : qualityLabel;
-            episodes = List.copyOf(episodes == null ? List.of() : episodes);
+            LinkedHashMap<String, Episode> unique = new LinkedHashMap<>();
+            if (episodes != null) {
+                for (Episode episode : episodes) {
+                    if (episode == null || episode.target() == null) continue;
+                    unique.putIfAbsent(episode.target().getId(), episode);
+                }
+            }
+            episodes = List.copyOf(unique.values());
         }
     }
 }

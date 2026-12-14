@@ -30,4 +30,5 @@ dependencies {
     compileOnly libs.guava
     compileOnly fileTree(dir: rootProject.file('app/libs'), include: ['*.aar'])
     coreLibraryDesugaring libs.desugar
+    testImplementation libs.junit
 }
