@@ -6,10 +6,12 @@ import androidx.annotation.Nullable;
 
 import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.api.config.VodConfig;
+import com.fongmi.android.tv.bean.Flag;
 import com.fongmi.android.tv.bean.Parse;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Url;
+import com.fongmi.android.tv.bean.Vod;
 import com.fongmi.android.tv.player.extractor.Source;
 import com.fongmi.android.tv.player.media.PlaySpec;
 import com.fongmi.android.tv.player.parse.ParseRoute;
@@ -19,6 +21,8 @@ import com.fongmi.download.DownloadPlan;
 import com.fongmi.download.DownloadPolicy;
 import com.fongmi.download.DownloadRejection;
 import com.fongmi.download.DownloadTarget;
+import com.fongmi.download.FollowSource;
+import com.fongmi.download.OfflineFollowStore;
 import com.fongmi.download.OfflineSeriesDownloads;
 import com.fongmi.download.OfflineSeriesStore;
 import com.fongmi.download.SourceResolver;
@@ -26,7 +30,9 @@ import com.github.catvod.Proxy;
 import com.google.common.net.HttpHeaders;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -39,7 +45,7 @@ import java.util.Objects;
  * requirement keeps its original closed reason. The parser is never the player, so no playback
  * state is read or changed here.</p>
  */
-public final class VodSourceResolver implements SourceResolver {
+public final class VodSourceResolver implements SourceResolver, FollowSource {
 
     @Nullable
     @Override
@@ -157,6 +163,54 @@ public final class VodSourceResolver implements SourceResolver {
     @Nullable
     private static Site siteOf(@Nullable Object binding) {
         return binding instanceof Site site ? site : null;
+    }
+
+    /**
+     * Fetches the latest episode list of one followed series line. The subscription fingerprint,
+     * site and line are verified before returning episodes; failures use a closed reason code so
+     * nothing misleading is persisted or downloaded from another source.
+     */
+    @Nullable
+    @Override
+    public Snapshot fetch(Query query) throws Exception {
+        if (query == null) throw new Failure(OfflineFollowStore.Reason.SOURCE_UNAVAILABLE);
+        try {
+            VodConfig.get().ensureLoaded();
+        } catch (RuntimeException error) {
+            throw new Failure(OfflineFollowStore.Reason.NETWORK, error);
+        }
+        String subscriptionUrl = VodConfig.getUrl();
+        if (subscriptionUrl == null || subscriptionUrl.isEmpty()
+                || !OfflineFollowStore.fingerprint(subscriptionUrl).equals(query.subscriptionFingerprint())) {
+            throw new Failure(OfflineFollowStore.Reason.SOURCE_CHANGED);
+        }
+        Site site = VodConfig.get().getSite(query.siteKey());
+        if (site.isEmpty() && !SiteApi.PUSH.equals(query.siteKey())) {
+            throw new Failure(OfflineFollowStore.Reason.SOURCE_CHANGED);
+        }
+        Result result;
+        try {
+            result = SiteApi.detailContent(query.siteKey(), query.vodId(), query.builtin());
+        } catch (Exception error) {
+            throw new Failure(OfflineFollowStore.Reason.NETWORK, error);
+        }
+        if (result.hasMsg()) throw new Failure(OfflineFollowStore.Reason.SOURCE_UNAVAILABLE);
+        Vod vod = result.getVod();
+        Flag matched = null;
+        for (Flag flag : vod.getFlags()) {
+            if (flag.getFlag().equals(query.lineKey())) {
+                matched = flag;
+                break;
+            }
+        }
+        if (matched == null) throw new Failure(OfflineFollowStore.Reason.LINE_CHANGED);
+        List<FollowSource.Episode> episodes = new ArrayList<>();
+        for (com.fongmi.android.tv.bean.Episode episode : matched.getEpisodes()) {
+            if (episode.getUrl().isEmpty()) continue;
+            episodes.add(new FollowSource.Episode(episode.getUrl(), episode.getName()));
+        }
+        if (episodes.isEmpty()) throw new Failure(OfflineFollowStore.Reason.SOURCE_UNAVAILABLE);
+        return new Snapshot(subscriptionUrl, vod.getName(), matched.getShow(), episodes);
     }
 
     private static OfflineSeriesStore.Reason parseReason(Result result) {

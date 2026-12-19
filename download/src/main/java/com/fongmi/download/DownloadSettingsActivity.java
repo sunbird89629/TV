@@ -32,6 +32,7 @@ public final class DownloadSettingsActivity extends AppCompatActivity {
     private OfflineDownloads downloads;
     private OfflineSeriesStore series;
     private MaterialSwitch wifiSwitch;
+    private MaterialSwitch followAutoSwitch;
     private TextView parallelValue;
     private TextView clearCount;
     private boolean binding;
@@ -46,6 +47,7 @@ public final class DownloadSettingsActivity extends AppCompatActivity {
         setContentView(R.layout.activity_download_settings);
         findViewById(R.id.settings_back).setOnClickListener(view -> finish());
         wifiSwitch = findViewById(R.id.wifi_switch);
+        followAutoSwitch = findViewById(R.id.follow_auto_switch);
         parallelValue = findViewById(R.id.parallel_value);
         clearCount = findViewById(R.id.clear_count);
         findViewById(R.id.parallel_row).setOnClickListener(view -> showParallelDialog());
@@ -64,6 +66,12 @@ public final class DownloadSettingsActivity extends AppCompatActivity {
             if (binding) return;
             if (downloads != null) downloads.setWifiOnly(checked);
             else OfflineDownloadSettings.get(this).setWifiOnly(checked);
+        });
+        followAutoSwitch.setOnCheckedChangeListener((button, checked) -> {
+            if (binding) return;
+            if (downloads != null) downloads.settings().setFollowAutoCheck(checked);
+            else OfflineDownloadSettings.get(this).setFollowAutoCheck(checked);
+            OfflineFollowScheduler.sync(this);
         });
         refresh();
     }
@@ -85,6 +93,7 @@ public final class DownloadSettingsActivity extends AppCompatActivity {
                 ? downloads.settings() : OfflineDownloadSettings.get(this);
         binding = true;
         wifiSwitch.setChecked(settings.wifiOnly());
+        followAutoSwitch.setChecked(settings.followAutoCheck());
         binding = false;
         parallelValue.setText(getString(R.string.downloads_parallel_value, settings.maxParallel()));
     }

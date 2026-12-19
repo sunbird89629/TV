@@ -56,13 +56,17 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
 
     private OfflineDownloads downloads;
     private OfflineSeriesStore series;
+    private OfflineFollowStore followStore;
     private ListView list;
     private View empty;
     private TextView storageUsage;
     private TextView speedValue;
+    private TextView followSummary;
     private LinearProgressIndicator storageProgress;
     private MaterialButton pauseAll;
     private RowAdapter adapter;
+    private Set<String> followedGroups = Collections.emptySet();
+    private final OfflineFollowStore.Listener followListener = this::reload;
 
     private List<Download> records = Collections.emptyList();
     private Map<String, Download> recordsById = Collections.emptyMap();
@@ -84,9 +88,11 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
         findViewById(R.id.download_back).setOnClickListener(view -> finish());
         findViewById(R.id.download_settings).setOnClickListener(view -> DownloadSettingsActivity.start(this));
         findViewById(R.id.download_browse).setOnClickListener(view -> finish());
+        findViewById(R.id.follow_entry).setOnClickListener(view -> FollowListActivity.start(this));
         storageUsage = findViewById(R.id.storage_usage);
         storageProgress = findViewById(R.id.storage_progress);
         speedValue = findViewById(R.id.speed_value);
+        followSummary = findViewById(R.id.follow_entry_summary);
         pauseAll = findViewById(R.id.global_pause);
         list = findViewById(R.id.download_list);
         empty = findViewById(R.id.download_empty);
@@ -108,6 +114,11 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
         } catch (RuntimeException ignored) {
             downloads = null;
         }
+        try {
+            followStore = new OfflineFollowStore(this);
+        } catch (RuntimeException ignored) {
+            followStore = null;
+        }
         updateStorage();
     }
 
@@ -117,12 +128,15 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
         visible = true;
         refreshPending = false;
         if (series != null) series.addListener(seriesListener);
+        if (followStore != null) followStore.addListener(followListener);
+        OfflineFollowScheduler.sync(this);
         if (downloads != null) {
             downloads.manager().addListener(this);
             reload();
         } else {
             renderRows();
         }
+        OfflineFollowChecker.runDue(getApplicationContext(), null);
         tick();
     }
 
@@ -132,6 +146,7 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
         main.removeCallbacks(ticker);
         if (downloads != null) downloads.manager().removeListener(this);
         if (series != null) series.removeListener(seriesListener);
+        if (followStore != null) followStore.removeListener(followListener);
         super.onStop();
     }
 
@@ -203,6 +218,15 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
 
     private void renderRows() {
         if (adapter == null) return;
+        Set<String> followed = new HashSet<>();
+        try {
+            if (followStore != null) {
+                for (OfflineFollowStore.Follow follow : followStore.list()) followed.add(follow.id());
+            }
+        } catch (RuntimeException ignored) {
+            // Treat as not following anything.
+        }
+        followedGroups = followed;
         List<OfflineSeriesStore.Series> groups;
         try {
             groups = series == null ? Collections.emptyList() : series.list();
@@ -267,6 +291,7 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
             }
         }
         adapter.submit(rows);
+        renderFollowSummary();
 
         resumeMode = active == 0 && paused > 0;
         if (active == 0 && paused == 0) {
@@ -275,6 +300,28 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
             pauseAll.setVisibility(View.VISIBLE);
             pauseAll.setText(resumeMode ? R.string.downloads_resume_all : R.string.downloads_pause_all);
         }
+    }
+
+    private void renderFollowSummary() {
+        if (followSummary == null) return;
+        List<OfflineFollowStore.Follow> follows;
+        try {
+            follows = followStore == null ? Collections.emptyList() : followStore.list();
+        } catch (RuntimeException ignored) {
+            follows = Collections.emptyList();
+        }
+        if (follows.isEmpty()) {
+            followSummary.setText(R.string.offline_follow_entry_summary_empty);
+            return;
+        }
+        int withNew = 0;
+        for (OfflineFollowStore.Follow follow : follows) {
+            OfflineFollowRules.Status status = OfflineFollowUi.status(this, follow, recordsById, series);
+            if (status.kind() == OfflineFollowRules.Kind.DOWNLOADING) withNew++;
+        }
+        followSummary.setText(withNew > 0
+                ? getString(R.string.offline_follow_entry_summary, follows.size(), withNew)
+                : getString(R.string.offline_follow_entry_summary_latest, follows.size()));
     }
 
     private void open(Row row) {
@@ -691,9 +738,17 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
             String name = group.title();
             title.setText(name == null || name.trim().isEmpty()
                     ? getString(R.string.series_default_title) : name);
+            boolean followed = followedGroups.contains(group.id());
+            if (row.findViewById(R.id.row_tag) != null) {
+                row.findViewById(R.id.row_tag).setVisibility(followed ? View.VISIBLE : View.GONE);
+            }
             int percent = stats.total > 0 ? Math.round(stats.completed * 100f / stats.total) : 0;
+            int statusRes = groupStatus(stats);
+            if (followed && stats.hasWork() && !stats.groupPaused && statusRes != R.string.downloads_failed) {
+                statusRes = R.string.offline_follow_auto_download_status;
+            }
             meta.setText(getString(R.string.downloads_progress,
-                    getString(groupStatus(stats)),
+                    getString(statusRes),
                     getString(R.string.downloads_episode_progress, stats.completed, stats.total, percent)));
             if (stats.failed > 0) {
                 warning.setVisibility(View.VISIBLE);

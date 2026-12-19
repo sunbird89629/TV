@@ -1,0 +1,4 @@
+<resources>
+    <string name="offline_follow_pill">Follow</string>
+    <string name="offline_following_pill">Following</string>
+</resources>

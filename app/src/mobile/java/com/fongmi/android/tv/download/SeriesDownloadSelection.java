@@ -7,6 +7,7 @@ import com.fongmi.android.tv.playback.vod.VodPlaybackController.SeriesDownloadEp
 import com.fongmi.android.tv.playback.vod.VodPlaybackController.SeriesDownloadSnapshot;
 import com.fongmi.download.DownloadPlan;
 import com.fongmi.download.DownloadTarget;
+import com.fongmi.download.OfflineFollowCandidate;
 import com.fongmi.download.OfflineSeriesDownloads;
 
 import java.util.ArrayList;
@@ -65,6 +66,29 @@ public final class SeriesDownloadSelection {
             if (target != null && wanted.getId().equals(target.getId())) return i;
         }
         return -1;
+    }
+
+    /**
+     * Converts the player's current series snapshot into the module's follow candidate. Returns
+     * {@code null} when the snapshot has no usable episode or spans more than one download group.
+     */
+    @Nullable
+    public static OfflineFollowCandidate followCandidate(@Nullable SeriesDownloadSnapshot snapshot) {
+        if (snapshot == null || snapshot.episodes().isEmpty()) return null;
+        List<OfflineFollowCandidate.Episode> episodes = new ArrayList<>();
+        String vodId = "";
+        for (SeriesDownloadEpisode episode : snapshot.episodes()) {
+            DownloadTarget target = VodTargets.of(episode.target());
+            if (target == null || target.getId().isEmpty()) continue;
+            if (vodId.isEmpty()) vodId = target.getVodId();
+            episodes.add(new OfflineFollowCandidate.Episode(target, episode.sourceId()));
+        }
+        if (episodes.isEmpty() || vodId.isEmpty()) return null;
+        OfflineFollowCandidate candidate = new OfflineFollowCandidate(snapshot.title(),
+                snapshot.subscriptionUrl(), snapshot.siteKey(), vodId, snapshot.lineKey(),
+                snapshot.lineLabel(), snapshot.qualityLabel(), snapshot.qualityPosition(),
+                snapshot.builtin(), snapshot.useParse(), episodes);
+        return candidate.groupId() == null ? null : candidate;
     }
 
     /**

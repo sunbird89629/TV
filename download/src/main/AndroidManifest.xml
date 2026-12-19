@@ -27,6 +27,11 @@
             android:theme="@style/Theme.FongMi.Downloads" />
 
         <activity
+            android:name=".FollowListActivity"
+            android:exported="false"
+            android:theme="@style/Theme.FongMi.Downloads" />
+
+        <activity
             android:name=".OfflinePlayerActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
             android:exported="false"
@@ -39,6 +44,11 @@
 
         <service
             android:name="androidx.media3.exoplayer.scheduler.PlatformScheduler$PlatformSchedulerService"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <service
+            android:name=".OfflineFollowJobService"
             android:exported="true"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 

@@ -6,6 +6,7 @@ import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
@@ -24,6 +25,7 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.DialogFragment;
@@ -125,6 +127,10 @@ import com.fongmi.android.tv.utils.Util;
 import com.fongmi.download.DownloadPlan;
 import com.fongmi.download.DownloadPolicy;
 import com.fongmi.download.DownloadTarget;
+import com.fongmi.download.FollowEnableDialog;
+import com.fongmi.download.FollowManageDialog;
+import com.fongmi.download.OfflineFollowCandidate;
+import com.fongmi.download.OfflineFollowStore;
 import com.fongmi.download.OfflineSeriesDownloads;
 import com.github.catvod.utils.UriUtil;
 import org.greenrobot.eventbus.Subscribe;
@@ -149,6 +155,8 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     private TapSeekFeedback mSeekFeedback;
     private Clock mClock;
     private PiP mPiP;
+    private OfflineFollowStore mFollowStore;
+    private final OfflineFollowStore.Listener mFollowListener = this::refreshFollowPill;
     private Runnable mR1;
     private Runnable mR2;
     private Runnable mR3;
@@ -375,6 +383,12 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         showProgress();
         setAnimator();
         renderFallbackName(getName());
+        try {
+            mFollowStore = new OfflineFollowStore(this);
+        } catch (RuntimeException ignored) {
+            mFollowStore = null;
+        }
+        mBinding.follow.setOnClickListener(view -> onFollow());
         checkId();
     }
 
@@ -729,6 +743,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         checkKeepImg();
         setText(item);
         updateKeep();
+        refreshFollowPill();
     }
 
     @Override
@@ -736,6 +751,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         if (!item.getId().isEmpty()) updateNavigationKey();
         renderVodMetadata(item.getName(), item.getPic());
         setText(item);
+        refreshFollowPill();
     }
 
     private void renderVodMetadata(String name, String pic) {
@@ -765,12 +781,14 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     @Override
     public void renderEpisodes(List<Episode> items) {
         setEpisodeAdapter(items);
+        refreshFollowPill();
     }
 
     @Override
     public void renderFlagSelection(Flag item) {
         notifyItemChanged(mBinding.flag, mFlagAdapter);
         scrollToPosition(mBinding.flag, mFlagAdapter.getPosition());
+        refreshFollowPill();
     }
 
     @Override
@@ -783,6 +801,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     public void renderReverseEpisodes(List<Episode> items, boolean scroll) {
         setEpisodeAdapter(items);
         if (scroll) scrollToPosition(mBinding.episode, mEpisodeAdapter.getPosition());
+        refreshFollowPill();
     }
 
     @Override
@@ -790,6 +809,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         mBinding.swipeLayout.setRefreshing(false);
         mQualityAdapter.addAll(result);
         setQualityVisible(visible);
+        refreshFollowPill();
     }
 
     @Override
@@ -1023,6 +1043,44 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
 
     private void onCast() {
         CastDialog.create(player()).history(mHistory).show(this);
+    }
+
+    @Nullable
+    private OfflineFollowCandidate followCandidate() {
+        if (mVod == null || isWebPlaybackActive()) return null;
+        VodPlaybackController.SeriesDownloadSnapshot snapshot = mVod.createSeriesDownloadSnapshot();
+        if (snapshot == null || snapshot.episodes().size() < 2) return null;
+        return SeriesDownloadSelection.followCandidate(snapshot);
+    }
+
+    private void refreshFollowPill() {
+        if (mBinding == null || mBinding.follow == null) return;
+        OfflineFollowCandidate candidate = followCandidate();
+        if (candidate == null) {
+            mBinding.follow.setVisibility(View.GONE);
+            return;
+        }
+        String groupId = candidate.groupId();
+        boolean following = mFollowStore != null && groupId != null && mFollowStore.find(groupId) != null;
+        int white = ContextCompat.getColor(this, R.color.white);
+        int black = ContextCompat.getColor(this, R.color.black);
+        mBinding.follow.setVisibility(View.VISIBLE);
+        mBinding.follow.setText(following ? R.string.offline_following_pill : R.string.offline_follow_pill);
+        mBinding.follow.setBackgroundTintList(ColorStateList.valueOf(following ? white : 0x33FFFFFF));
+        mBinding.follow.setTextColor(following ? black : white);
+        mBinding.follow.setIconTint(ColorStateList.valueOf(following ? black : white));
+    }
+
+    private void onFollow() {
+        OfflineFollowCandidate candidate = followCandidate();
+        if (candidate == null) return;
+        String groupId = candidate.groupId();
+        boolean following = mFollowStore != null && groupId != null && mFollowStore.find(groupId) != null;
+        if (following) {
+            FollowManageDialog.show(this, groupId, this::refreshFollowPill);
+        } else {
+            FollowEnableDialog.show(this, candidate, this::refreshFollowPill);
+        }
     }
 
     private void openDownloadSelection() {
@@ -2089,11 +2147,14 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         mClock.stop().start();
         setAudioOnly(false);
         setStop(false);
+        if (mFollowStore != null) mFollowStore.addListener(mFollowListener);
+        refreshFollowPill();
     }
 
     @Override
     protected void onStop() {
         super.onStop();
+        if (mFollowStore != null) mFollowStore.removeListener(mFollowListener);
         mInput.cancelSeekTaps();
         mSeekFeedback.clear();
         saveHistory(false);

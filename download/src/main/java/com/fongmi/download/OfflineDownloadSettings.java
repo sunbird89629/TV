@@ -12,6 +12,7 @@ public final class OfflineDownloadSettings {
     private static final String PREFS = "offline_download_settings";
     private static final String KEY_WIFI_ONLY = "wifi_only";
     private static final String KEY_MAX_PARALLEL = "max_parallel";
+    private static final String KEY_FOLLOW_AUTO = "follow_auto_check";
 
     public static final int DEFAULT_MAX_PARALLEL = 2;
     public static final int MIN_MAX_PARALLEL = 1;
@@ -43,5 +44,13 @@ public final class OfflineDownloadSettings {
     public void setMaxParallel(int value) {
         int clamped = Math.max(MIN_MAX_PARALLEL, Math.min(MAX_MAX_PARALLEL, value));
         preferences.edit().putInt(KEY_MAX_PARALLEL, clamped).apply();
+    }
+
+    public boolean followAutoCheck() {
+        return preferences.getBoolean(KEY_FOLLOW_AUTO, true);
+    }
+
+    public void setFollowAutoCheck(boolean enabled) {
+        preferences.edit().putBoolean(KEY_FOLLOW_AUTO, enabled).apply();
     }
 }

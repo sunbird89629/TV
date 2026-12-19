@@ -17,17 +17,25 @@ public final class OfflineWiring {
 
     @Nullable
     private static volatile SourceResolver resolver;
+    @Nullable
+    private static volatile FollowSource followSource;
 
     private OfflineWiring() {
     }
 
     public static void install(SourceResolver value) {
         resolver = value;
+        followSource = value instanceof FollowSource source ? source : null;
     }
 
     @Nullable
     public static SourceResolver resolver() {
         return resolver;
+    }
+
+    @Nullable
+    public static FollowSource followSource() {
+        return followSource;
     }
 
     /** The current subscription, or empty when nothing is installed. */
