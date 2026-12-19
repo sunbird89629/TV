@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="offline_player_subtitle_format">离线播放 · 共 %1$d 集</string>
+    <string name="offline_player_episode_position">第 %1$d 集 / 共 %2$d 集</string>
+    <string name="offline_player_episode_list">剧集列表</string>
+    <string name="offline_player_now_playing">正在播放</string>
+    <string name="offline_player_downloaded">已下载</string>
+    <string name="offline_player_speed_title">播放速度</string>
+    <string name="offline_player_speed_toast">倍速 %1$s</string>
+    <string name="offline_player_prev_episode">上一集</string>
+    <string name="offline_player_next_episode">下一集</string>
+    <string name="offline_player_first_episode">已经是第 1 集</string>
+    <string name="offline_player_last_episode">已经是最后一集</string>
+    <string name="offline_player_replay">重播</string>
+    <string name="offline_player_collapse">退出全屏</string>
+    <string name="offline_player_cast_unsupported">离线播放不支持投屏</string>
+    <string name="offline_player_info">离线播放 · 本机存储 · %1$s</string>
+    <string name="offline_player_rewind_10">快退 10 秒</string>
+    <string name="offline_player_forward_10">快进 10 秒</string>
+    <string name="offline_player_seek_forward">快进 %1$d 秒</string>
+    <string name="offline_player_seek_back">快退 %1$d 秒</string>
+    <string name="offline_player_fullscreen">全屏</string>
+    <string name="offline_player_cast">投屏</string>
+    <string name="offline_player_info_label">下载信息</string>
+    <string name="offline_player_close_label">关闭</string>
+</resources>

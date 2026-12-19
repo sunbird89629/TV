@@ -239,7 +239,8 @@ public final class OfflineSeriesStore {
     private static final int VERSION = 1;
     private static final Object LOCK = new Object();
     private static final List<Listener> LISTENERS = new CopyOnWriteArrayList<>();
-    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    @Nullable
+    private static volatile Handler mainHandler;
     private static String cachedPayload;
     private static Library cachedLibrary;
 
@@ -527,7 +528,20 @@ public final class OfflineSeriesStore {
     private void notifyListeners() {
         if (LISTENERS.isEmpty()) return;
         if (Looper.myLooper() == Looper.getMainLooper()) dispatchListeners();
-        else MAIN.post(OfflineSeriesStore::dispatchListeners);
+        else mainHandler().post(OfflineSeriesStore::dispatchListeners);
+    }
+
+    private static Handler mainHandler() {
+        Handler handler = mainHandler;
+        if (handler != null) return handler;
+        synchronized (LOCK) {
+            handler = mainHandler;
+            if (handler == null) {
+                handler = new Handler(Looper.getMainLooper());
+                mainHandler = handler;
+            }
+            return handler;
+        }
     }
 
     private static void dispatchListeners() {

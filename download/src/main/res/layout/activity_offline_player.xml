@@ -4,20 +4,48 @@
     android:id="@+id/offline_player_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:background="@color/offline_black"
     android:orientation="vertical">
 
     <androidx.appcompat.widget.Toolbar
         android:id="@+id/download_toolbar"
         android:layout_width="match_parent"
         android:layout_height="?attr/actionBarSize"
-        app:navigationIconTint="?attr/colorOnSurface" />
+        android:background="@color/offline_white"
+        app:navigationIconTint="@color/offline_black"
+        app:titleTextColor="@color/offline_black" />
 
-    <androidx.media3.ui.PlayerView
-        android:id="@+id/offline_player"
+    <FrameLayout
+        android:id="@+id/offline_player_container"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:keepScreenOn="true"
-        app:use_controller="true" />
+        android:background="@color/offline_black">
+
+        <androidx.media3.ui.PlayerView
+            android:id="@+id/offline_player"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:keepScreenOn="true"
+            app:resize_mode="fit"
+            app:use_controller="false" />
+
+        <com.fongmi.download.OfflineGestureLayer
+            android:id="@+id/player_gesture"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <include layout="@layout/view_offline_controls_portrait" />
+
+        <include layout="@layout/view_offline_controls_fullscreen" />
+
+        <com.fongmi.download.OfflineSeekFeedbackView
+            android:id="@+id/player_seek_feedback"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <include layout="@layout/view_offline_episode_panel" />
+
+    </FrameLayout>
 
 </LinearLayout>

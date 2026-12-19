@@ -6,4 +6,12 @@
     <color name="offline_track">#FFECECEC</color>
     <color name="offline_red">#FFCD0000</color>
     <color name="offline_hint">#FF9D9D9D</color>
+    <color name="offline_player_scrim">#99000000</color>
+    <color name="offline_player_bar">#B0000000</color>
+    <color name="offline_player_progress">#FFFF0033</color>
+    <color name="offline_player_pill">#94000000</color>
+    <color name="offline_player_panel">#FF101010</color>
+    <color name="offline_player_center_button">#38FFFFFF</color>
+    <color name="offline_player_center_button_big">#42FFFFFF</color>
+    <color name="offline_player_speed_chip">#1FFFFFFF</color>
 </resources>

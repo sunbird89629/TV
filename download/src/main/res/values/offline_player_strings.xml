@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="offline_player_subtitle_format">Offline playback · %1$d episodes</string>
+    <string name="offline_player_episode_position">Episode %1$d / %2$d</string>
+    <string name="offline_player_episode_list">Episodes</string>
+    <string name="offline_player_now_playing">Now playing</string>
+    <string name="offline_player_downloaded">Downloaded</string>
+    <string name="offline_player_speed_title">Playback speed</string>
+    <string name="offline_player_speed_toast">Speed %1$s</string>
+    <string name="offline_player_prev_episode">Previous episode</string>
+    <string name="offline_player_next_episode">Next episode</string>
+    <string name="offline_player_first_episode">Already at the first episode</string>
+    <string name="offline_player_last_episode">Already at the last episode</string>
+    <string name="offline_player_replay">Replay</string>
+    <string name="offline_player_collapse">Exit fullscreen</string>
+    <string name="offline_player_cast_unsupported">Casting is not available for offline playback</string>
+    <string name="offline_player_info">Offline playback · Device storage · %1$s</string>
+    <string name="offline_player_rewind_10">Rewind 10 seconds</string>
+    <string name="offline_player_forward_10">Forward 10 seconds</string>
+    <string name="offline_player_seek_forward">Forward %1$d s</string>
+    <string name="offline_player_seek_back">Rewind %1$d s</string>
+    <string name="offline_player_fullscreen">Fullscreen</string>
+    <string name="offline_player_cast">Cast</string>
+    <string name="offline_player_info_label">Download info</string>
+    <string name="offline_player_close_label">Close</string>
+</resources>

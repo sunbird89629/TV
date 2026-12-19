@@ -1,0 +1,156 @@
+package com.fongmi.download;
+
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.AttributeSet;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+
+import androidx.annotation.Nullable;
+
+/**
+ * Empty-area gesture layer: single tap toggles controls after a short delay, repeated taps on
+ * one side step rewind/forward by 10 seconds and accumulate while the feedback bubble is showing.
+ */
+public final class OfflineGestureLayer extends View {
+
+    public interface Listener {
+        void onSingleTap();
+
+        void onSkip(boolean forward, int totalSeconds);
+
+        void onSkipEnd();
+    }
+
+    private static final long SINGLE_TAP_DELAY_MS = 280L;
+    private static final long DOUBLE_TAP_WINDOW_MS = 320L;
+    private static final long ACCUMULATE_WINDOW_MS = 900L;
+    private static final int STEP_SECONDS = 10;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final int touchSlop;
+    @Nullable
+    private Listener listener;
+    private float downX;
+    private float downY;
+    private boolean tracking;
+    private boolean hasPending;
+    private boolean pendingForward;
+    private long pendingAt;
+    private boolean resetScheduled;
+    private boolean activeForward;
+    private int count;
+    private final Runnable pendingTap = () -> {
+        hasPending = false;
+        if (listener != null) listener.onSingleTap();
+    };
+    private final Runnable finishAccumulation = () -> {
+        resetScheduled = false;
+        count = 0;
+        if (listener != null) listener.onSkipEnd();
+    };
+
+    public OfflineGestureLayer(Context context) {
+        this(context, null);
+    }
+
+    public OfflineGestureLayer(Context context, @Nullable AttributeSet attrs) {
+        super(context, attrs);
+        touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+    }
+
+    public void setListener(@Nullable Listener listener) {
+        this.listener = listener;
+    }
+
+    /** Cancels any pending tap/accumulation timers and hides the feedback bubble. */
+    public void cancelAll() {
+        handler.removeCallbacks(pendingTap);
+        handler.removeCallbacks(finishAccumulation);
+        hasPending = false;
+        resetScheduled = false;
+        count = 0;
+        tracking = false;
+        if (listener != null) listener.onSkipEnd();
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent event) {
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                tracking = true;
+                downX = event.getX();
+                downY = event.getY();
+                return true;
+            case MotionEvent.ACTION_UP:
+                if (!tracking) return false;
+                tracking = false;
+                float dx = event.getX() - downX;
+                float dy = event.getY() - downY;
+                if (dx * dx + dy * dy <= touchSlop * touchSlop) {
+                    boolean forward = event.getX() >= getWidth() / 2f;
+                    handleTap(forward);
+                    performClick();
+                }
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                tracking = false;
+                return true;
+            default:
+                return true;
+        }
+    }
+
+    @Override
+    public boolean performClick() {
+        return super.performClick();
+    }
+
+    private void handleTap(boolean forward) {
+        long now = SystemClock.uptimeMillis();
+        if (hasPending && pendingForward == forward && now - pendingAt < DOUBLE_TAP_WINDOW_MS) {
+            handler.removeCallbacks(pendingTap);
+            hasPending = false;
+            count = 1;
+            activeForward = forward;
+            dispatchSkip(forward);
+            scheduleFinish();
+            return;
+        }
+        if (resetScheduled && activeForward == forward) {
+            count++;
+            dispatchSkip(forward);
+            scheduleFinish();
+            return;
+        }
+        handler.removeCallbacks(pendingTap);
+        handler.removeCallbacks(finishAccumulation);
+        resetScheduled = false;
+        count = 0;
+        if (listener != null) listener.onSkipEnd();
+        hasPending = true;
+        pendingForward = forward;
+        pendingAt = now;
+        handler.postDelayed(pendingTap, SINGLE_TAP_DELAY_MS);
+    }
+
+    private void dispatchSkip(boolean forward) {
+        if (listener != null) listener.onSkip(forward, count * STEP_SECONDS);
+    }
+
+    private void scheduleFinish() {
+        handler.removeCallbacks(finishAccumulation);
+        resetScheduled = true;
+        handler.postDelayed(finishAccumulation, ACCUMULATE_WINDOW_MS);
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        handler.removeCallbacks(pendingTap);
+        handler.removeCallbacks(finishAccumulation);
+        super.onDetachedFromWindow();
+    }
+}

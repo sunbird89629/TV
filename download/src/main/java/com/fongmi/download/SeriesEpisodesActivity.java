@@ -30,21 +30,15 @@ import java.io.IOException;
 import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /** Episodes of one series: per-episode state, pause/resume, retry/restore and removal. */
 public final class SeriesEpisodesActivity extends AppCompatActivity implements DownloadManager.Listener {
 
     private static final String EXTRA_GROUP_ID = "group_id";
-    private static final Pattern EXPLICIT_NUMBER = Pattern.compile("第\\s*(\\d{1,4})\\s*[集话話期回]");
-    private static final Pattern MARKED_NUMBER = Pattern.compile("(?i)\\b(?:episode|ep|e)\\.?\\s*(\\d{1,4})\\b");
-    private static final Pattern BARE_NUMBER = Pattern.compile("(?<!\\d)(\\d{1,3})(?!\\d)");
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final java.util.concurrent.ExecutorService reader = java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -629,61 +623,11 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
     }
 
     private String episodeName(OfflineSeriesStore.Series group, OfflineSeriesStore.Episode episode) {
-        String title = episode.title();
-        if (title == null || title.trim().isEmpty()) return episode.id();
-        if (group == null) return title;
-        String seriesTitle = group.title();
-        if (seriesTitle == null || seriesTitle.isEmpty()) return title;
-        String prefix = seriesTitle + " · ";
-        return title.startsWith(prefix) && title.length() > prefix.length()
-                ? title.substring(prefix.length()) : title;
+        return OfflineEpisodeOrder.episodeName(group, episode);
     }
 
     private List<OfflineSeriesStore.Episode> orderedEpisodes(OfflineSeriesStore.Series group) {
-        List<OfflineSeriesStore.Episode> episodes = new ArrayList<>(visibleEpisodes(group));
-        List<Integer> slots = new ArrayList<>();
-        List<NumberedEpisode> numbered = new ArrayList<>();
-        for (int index = 0; index < episodes.size(); index++) {
-            OfflineSeriesStore.Episode episode = episodes.get(index);
-            int number = episodeNumber(episodeName(group, episode));
-            if (number < 0) continue;
-            slots.add(index);
-            numbered.add(new NumberedEpisode(number, episode));
-        }
-        if (numbered.size() < 2) return episodes;
-        numbered.sort(Comparator.comparingInt(NumberedEpisode::number));
-        for (int index = 0; index < slots.size(); index++) {
-            episodes.set(slots.get(index), numbered.get(index).episode());
-        }
-        return episodes;
-    }
-
-    private static int episodeNumber(String title) {
-        if (title == null) return -1;
-        int number = firstNumber(EXPLICIT_NUMBER, title);
-        if (number >= 0) return number;
-        number = firstNumber(MARKED_NUMBER, title);
-        if (number >= 0) return number;
-        Matcher matcher = BARE_NUMBER.matcher(title);
-        int last = -1;
-        while (matcher.find()) {
-            int value = parseNumber(matcher.group(1));
-            if (value >= 0) last = value;
-        }
-        return last;
-    }
-
-    private static int firstNumber(Pattern pattern, String title) {
-        Matcher matcher = pattern.matcher(title);
-        return matcher.find() ? parseNumber(matcher.group(1)) : -1;
-    }
-
-    private static int parseNumber(String value) {
-        try {
-            return Integer.parseInt(value);
-        } catch (NumberFormatException ignored) {
-            return -1;
-        }
+        return OfflineEpisodeOrder.order(group.title(), visibleEpisodes(group));
     }
 
     private final class EpisodeAdapter extends BaseAdapter {
@@ -729,7 +673,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
             ImageView action = row.findViewById(R.id.episode_action);
             ImageView delete = row.findViewById(R.id.episode_delete);
 
-            int parsed = episodeNumber(episodeName(group, episode));
+            int parsed = OfflineEpisodeOrder.episodeNumber(episodeName(group, episode));
             number.setText(parsed > 0 ? String.format(Locale.getDefault(), "%02d", parsed) : "•");
             number.setTextColor(ContextCompat.getColor(SeriesEpisodesActivity.this,
                     record != null && record.state == Download.STATE_DOWNLOADING
@@ -822,6 +766,4 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         }
     }
 
-    private record NumberedEpisode(int number, OfflineSeriesStore.Episode episode) {
-    }
 }

@@ -7,20 +7,31 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.BaseAdapter;
+import android.widget.ImageButton;
+import android.widget.ListView;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.C;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
@@ -32,10 +43,16 @@ import androidx.media3.ui.PlayerView;
 import com.google.android.material.color.MaterialColors;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-public final class OfflinePlayerActivity extends AppCompatActivity {
+public final class OfflinePlayerActivity extends AppCompatActivity implements OfflineGestureLayer.Listener {
 
     private static final String EXTRA_ID = "download_id";
     private static final String POSITION = "position";
@@ -43,19 +60,88 @@ public final class OfflinePlayerActivity extends AppCompatActivity {
     private static final String FULLSCREEN = "fullscreen";
     private static final String FULLSCREEN_PORTRAIT = "fullscreen_portrait";
     private static final String PREVIOUS_ORIENTATION = "previous_orientation";
+    private static final String CURRENT_ID = "current_id";
+    private static final String SPEED = "speed";
 
+    private static final long CONTROLS_HIDE_DELAY_MS = 5000L;
+    private static final long TICK_MS = 250L;
+    private static final long SKIP_STEP_MS = 10_000L;
+    private static final float[] SPEEDS = {1f, 1.25f, 1.5f, 2f};
+    private static final String[] SPEED_LABELS = {"1.0x", "1.25x", "1.5x", "2.0x"};
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService reader = Executors.newSingleThreadExecutor();
+    private final TextView[] speedChips = new TextView[SPEEDS.length];
+
     private OfflineDownloads downloads;
-    private PlayerView playerView;
-    private Toolbar toolbar;
+    private OfflineSeriesStore seriesStore;
     private View root;
+    private Toolbar toolbar;
+    private PlayerView playerView;
+    private OfflineGestureLayer gestureLayer;
+    private OfflineSeekFeedbackView seekFeedback;
+
+    private View controlsPortrait;
+    private ImageButton portraitRewind;
+    private ImageButton portraitPlay;
+    private ImageButton portraitForward;
+    private ImageButton portraitFullscreen;
+    private OfflineSeekBar portraitSeekBar;
+    private TextView portraitTime;
+
+    private View controlsFullscreen;
+    private ImageButton fullscreenCollapse;
+    private ImageButton fullscreenCast;
+    private ImageButton fullscreenSettings;
+    private ImageButton fullscreenPrev;
+    private ImageButton fullscreenPlay;
+    private ImageButton fullscreenNext;
+    private ImageButton fullscreenExit;
+    private ImageButton fullscreenInfo;
+    private View fullscreenEpisodes;
+    private TextView fullscreenTitle;
+    private TextView fullscreenSubtitle;
+    private TextView fullscreenTime;
+    private TextView fullscreenEpisodesMeta;
+    private OfflineSeekBar fullscreenSeekBar;
+    private View fullscreenSettingsPanel;
+
+    private View episodePanel;
+    private TextView episodePanelMeta;
+    private ListView episodeList;
+    private EpisodeAdapter episodeAdapter;
+
+    private String currentId;
+    private OfflinePlayerQueue.Queue queue;
     private ExoPlayer player;
     private long position;
+    private long durationMs;
+    private long bufferedMs;
     private boolean playWhenReady = true;
     private boolean fullscreen;
     private boolean fullscreenPortrait;
     private int previousOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
     private int loadGeneration;
+    private float currentSpeed = 1f;
+    private boolean controlsVisible;
+    private boolean ended;
+    private boolean dragging;
+    private boolean settingsOpen;
+    private boolean episodesOpen;
+
+    private final Runnable progressTicker = new Runnable() {
+        @Override
+        public void run() {
+            updateProgressFromPlayer();
+            handler.postDelayed(this, TICK_MS);
+        }
+    };
+
+    private final Runnable hideControlsRunnable = () -> {
+        if (!controlsVisible || episodesOpen || settingsOpen || dragging || ended) return;
+        if (player == null || !player.isPlaying()) return;
+        hideControls();
+    };
 
     public static void start(Context context, String id) {
         context.startActivity(new Intent(context, OfflinePlayerActivity.class).putExtra(EXTRA_ID, id));
@@ -76,32 +162,160 @@ public final class OfflinePlayerActivity extends AppCompatActivity {
         toolbar.setNavigationContentDescription(R.string.downloads_back);
         toolbar.setNavigationOnClickListener(view -> finish());
         playerView = findViewById(R.id.offline_player);
-        playerView.setFullscreenButtonClickListener(this::setFullscreen);
+        gestureLayer = findViewById(R.id.player_gesture);
+        seekFeedback = findViewById(R.id.player_seek_feedback);
+        bindPortraitControls();
+        bindFullscreenControls();
+        bindEpisodePanel();
         if (state != null) {
+            currentId = state.getString(CURRENT_ID);
             position = state.getLong(POSITION);
             playWhenReady = state.getBoolean(PLAY_WHEN_READY, true);
             fullscreen = state.getBoolean(FULLSCREEN);
             fullscreenPortrait = state.getBoolean(FULLSCREEN_PORTRAIT);
             previousOrientation = state.getInt(PREVIOUS_ORIENTATION, ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+            currentSpeed = normalizeSpeed(state.getFloat(SPEED, 1f));
+        } else {
+            currentId = getIntent().getStringExtra(EXTRA_ID);
         }
-        playerView.setFullscreenButtonState(fullscreen);
+        gestureLayer.setListener(this);
+        updateSpeedSelection();
+        updateProgressUi(0);
         if (fullscreen) {
             applyFullscreen();
             setRequestedOrientation(enterFullscreenOrientation(fullscreenPortrait));
+        } else {
+            root.setBackgroundColor(Color.TRANSPARENT);
+            updateControlsVisibility();
         }
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                if (fullscreen) setFullscreen(false);
-                else finish();
+                if (episodesOpen) {
+                    closeEpisodes();
+                } else if (settingsOpen) {
+                    closeSettings();
+                } else if (fullscreen) {
+                    setFullscreen(false);
+                } else {
+                    finish();
+                }
             }
         });
     }
+
+    private void bindPortraitControls() {
+        controlsPortrait = findViewById(R.id.controls_portrait);
+        portraitRewind = findViewById(R.id.portrait_rewind);
+        portraitPlay = findViewById(R.id.portrait_play);
+        portraitForward = findViewById(R.id.portrait_forward);
+        portraitFullscreen = findViewById(R.id.portrait_fullscreen);
+        portraitSeekBar = findViewById(R.id.portrait_seekbar);
+        portraitTime = findViewById(R.id.portrait_time);
+        portraitRewind.setOnClickListener(view -> skipBy(-SKIP_STEP_MS));
+        portraitForward.setOnClickListener(view -> skipBy(SKIP_STEP_MS));
+        portraitPlay.setOnClickListener(view -> togglePlayback());
+        portraitFullscreen.setOnClickListener(view -> setFullscreen(true));
+        portraitSeekBar.setListener(scrubListener);
+    }
+
+    private void bindFullscreenControls() {
+        controlsFullscreen = findViewById(R.id.controls_fullscreen);
+        fullscreenCollapse = findViewById(R.id.fullscreen_collapse);
+        fullscreenCast = findViewById(R.id.fullscreen_cast);
+        fullscreenSettings = findViewById(R.id.fullscreen_settings);
+        fullscreenPrev = findViewById(R.id.fullscreen_prev);
+        fullscreenPlay = findViewById(R.id.fullscreen_play);
+        fullscreenNext = findViewById(R.id.fullscreen_next);
+        fullscreenExit = findViewById(R.id.fullscreen_exit);
+        fullscreenInfo = findViewById(R.id.fullscreen_info);
+        fullscreenEpisodes = findViewById(R.id.fullscreen_episodes);
+        fullscreenTitle = findViewById(R.id.fullscreen_title);
+        fullscreenSubtitle = findViewById(R.id.fullscreen_subtitle);
+        fullscreenTime = findViewById(R.id.fullscreen_time);
+        fullscreenEpisodesMeta = findViewById(R.id.fullscreen_episodes_meta);
+        fullscreenSeekBar = findViewById(R.id.fullscreen_seekbar);
+        fullscreenSettingsPanel = findViewById(R.id.fullscreen_settings_panel);
+        speedChips[0] = findViewById(R.id.fullscreen_speed_10);
+        speedChips[1] = findViewById(R.id.fullscreen_speed_125);
+        speedChips[2] = findViewById(R.id.fullscreen_speed_15);
+        speedChips[3] = findViewById(R.id.fullscreen_speed_20);
+        fullscreenCollapse.setOnClickListener(view -> setFullscreen(false));
+        fullscreenExit.setOnClickListener(view -> setFullscreen(false));
+        fullscreenCast.setOnClickListener(view -> Toast.makeText(this,
+                R.string.offline_player_cast_unsupported, Toast.LENGTH_SHORT).show());
+        fullscreenSettings.setOnClickListener(view -> toggleSettings());
+        fullscreenPrev.setOnClickListener(view -> playPrevious());
+        fullscreenNext.setOnClickListener(view -> playNext());
+        fullscreenPlay.setOnClickListener(view -> togglePlayback());
+        fullscreenInfo.setOnClickListener(view -> Toast.makeText(this,
+                getString(R.string.offline_player_info, formatTime(durationMs)), Toast.LENGTH_SHORT).show());
+        fullscreenEpisodes.setOnClickListener(view -> toggleEpisodes());
+        fullscreenSeekBar.setListener(scrubListener);
+        int progressColor = ContextCompat.getColor(this, R.color.offline_player_progress);
+        fullscreenSeekBar.setColors(0x40FFFFFF, 0x73FFFFFF, progressColor, progressColor);
+        for (int i = 0; i < speedChips.length; i++) {
+            final float speed = SPEEDS[i];
+            final String label = SPEED_LABELS[i];
+            speedChips[i].setOnClickListener(view -> selectSpeed(speed, label));
+        }
+    }
+
+    private void bindEpisodePanel() {
+        episodePanel = findViewById(R.id.player_episode_panel);
+        episodePanelMeta = findViewById(R.id.episode_panel_meta);
+        episodeList = findViewById(R.id.episode_panel_list);
+        episodeAdapter = new EpisodeAdapter();
+        episodeList.setAdapter(episodeAdapter);
+        episodeList.setSelector(android.R.color.transparent);
+        episodeList.setOnItemClickListener((parent, view, index, id) -> {
+            if (queue == null || index < 0 || index >= queue.total()) return;
+            OfflinePlayerQueue.Entry entry = queue.entries.get(index);
+            if (entry.playable()) switchEpisode(index);
+        });
+        findViewById(R.id.episode_panel_close).setOnClickListener(view -> closeEpisodes());
+    }
+
+    private final OfflineSeekBar.Listener scrubListener = new OfflineSeekBar.Listener() {
+        @Override
+        public void onScrubStart() {
+            dragging = true;
+            cancelHide();
+        }
+
+        @Override
+        public void onScrub(long positionMs) {
+            position = positionMs;
+            updateTimeTexts(positionMs);
+        }
+
+        @Override
+        public void onScrubEnd(long positionMs) {
+            dragging = false;
+            position = positionMs;
+            if (player != null) {
+                ended = false;
+                player.seekTo(positionMs);
+            }
+            updateProgressFromPlayer();
+            updatePlaybackUi();
+            scheduleHide();
+        }
+    };
 
     /** The orientation a fullscreen request should ask for, given the current video shape. */
     private static int enterFullscreenOrientation(boolean portraitVideo) {
         if (portraitVideo) return ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT;
         return ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
+    }
+
+    /** Restores the pre-fullscreen orientation, falling back to portrait for unspecified states. */
+    private static int exitFullscreenOrientation(int previous) {
+        if (previous == ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                || previous == ActivityInfo.SCREEN_ORIENTATION_USER) {
+            return ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+        }
+        return previous;
     }
 
     /** Hides the system bars and lets a swipe reveal them temporarily. */
@@ -144,30 +358,458 @@ public final class OfflinePlayerActivity extends AppCompatActivity {
         toolbar.setNavigationIcon(tinted);
     }
 
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (currentId == null) {
+            showError();
+            return;
+        }
+        try {
+            if (downloads == null) downloads = OfflineDownloads.get(this);
+            if (seriesStore == null) seriesStore = new OfflineSeriesStore(this);
+        } catch (RuntimeException error) {
+            showError();
+            return;
+        }
+        handler.removeCallbacks(progressTicker);
+        handler.post(progressTicker);
+        loadRecord(currentId, position, playWhenReady);
+    }
+
+    private void loadRecord(String id, long startPosition, boolean autoPlay) {
+        final OfflineDownloads activeDownloads = downloads;
+        final int generation = ++loadGeneration;
+        handler.removeCallbacks(hideControlsRunnable);
+        reader.execute(() -> {
+            Download ready = null;
+            try {
+                ready = activeDownloads.manager().getDownloadIndex().getDownload(id);
+            } catch (IOException | RuntimeException ignored) {
+                // The same error applies when the index or record is unavailable.
+            }
+            Download record = ready;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed() || generation != loadGeneration) return;
+                if (record == null || record.state != Download.STATE_COMPLETED) {
+                    showError();
+                } else {
+                    onRecordLoaded(record, startPosition, autoPlay);
+                }
+            });
+        });
+    }
+
+    private void onRecordLoaded(Download record, long startPosition, boolean autoPlay) {
+        releasePlayer();
+        currentId = record.request.id;
+        queue = buildQueue(record);
+        position = Math.max(0, startPosition);
+        playWhenReady = autoPlay;
+        durationMs = 0;
+        bufferedMs = 0;
+        ended = false;
+        dragging = false;
+        settingsOpen = false;
+        episodesOpen = false;
+        play(record, position, autoPlay);
+    }
+
+    private OfflinePlayerQueue.Queue buildQueue(Download currentRecord) {
+        String id = currentRecord.request.id;
+        if (seriesStore != null) {
+            List<OfflineSeriesStore.Series> groups;
+            try {
+                groups = seriesStore.list();
+            } catch (RuntimeException error) {
+                groups = Collections.emptyList();
+            }
+            for (OfflineSeriesStore.Series group : groups) {
+                boolean contains = false;
+                for (OfflineSeriesStore.Episode episode : group.episodes()) {
+                    if (id.equals(episode.id())) {
+                        contains = true;
+                        break;
+                    }
+                }
+                if (!contains) continue;
+                List<OfflineSeriesStore.Episode> visible = new ArrayList<>();
+                for (OfflineSeriesStore.Episode episode : group.episodes()) {
+                    if (!isEpisodeRemoved(group, episode)) visible.add(episode);
+                }
+                List<OfflineSeriesStore.Episode> ordered = OfflineEpisodeOrder.order(group.title(), visible);
+                Map<String, OfflinePlayerQueue.Status> statuses = new HashMap<>();
+                for (OfflineSeriesStore.Episode episode : ordered) {
+                    statuses.put(episode.id(), OfflinePlayerQueue.statusOf(safeDownload(episode.id()), episode));
+                }
+                statuses.put(id, OfflinePlayerQueue.Status.READY);
+                OfflinePlayerQueue.Queue built = OfflinePlayerQueue.fromSeries(group.title(), id, ordered, statuses);
+                if (built != null) return built;
+            }
+        }
+        return OfflinePlayerQueue.single(id, downloads.title(currentRecord.request));
+    }
+
+    private boolean isEpisodeRemoved(OfflineSeriesStore.Series group, OfflineSeriesStore.Episode episode) {
+        if (downloads != null) return downloads.isRemoved(episode.id());
+        return seriesStore != null && seriesStore.isRemoved(group.id(), episode.id());
+    }
+
+    @Nullable
+    private Download safeDownload(String id) {
+        if (downloads == null) return null;
+        try {
+            return downloads.download(id);
+        } catch (RuntimeException error) {
+            return null;
+        }
+    }
+
+    private void play(Download record, long startPosition, boolean autoPlay) {
+        applyQueueUi();
+        try {
+            final ExoPlayer created = new ExoPlayer.Builder(this)
+                    .setMediaSourceFactory(new DefaultMediaSourceFactory(downloads.playbackFactory(record.request)))
+                    .setAudioAttributes(AudioAttributes.DEFAULT, true)
+                    .build();
+            player = created;
+            playerView.setPlayer(created);
+            created.setPlaybackSpeed(currentSpeed);
+            if (fullscreen) hideSystemUi();
+            created.addListener(new Player.Listener() {
+                @Override
+                public void onPlayerError(@NonNull PlaybackException error) {
+                    if (player != created) return;
+                    showError();
+                }
+
+                @Override
+                public void onVideoSizeChanged(@NonNull VideoSize size) {
+                    if (player != created || !fullscreen || size.width <= 0 || size.height <= 0) return;
+                    boolean portrait = size.height > size.width;
+                    if (portrait == fullscreenPortrait) return;
+                    fullscreenPortrait = portrait;
+                    setRequestedOrientation(enterFullscreenOrientation(portrait));
+                }
+
+                @Override
+                public void onPlaybackStateChanged(int playbackState) {
+                    if (player != created) return;
+                    if (playbackState == Player.STATE_ENDED) {
+                        ended = true;
+                        playWhenReady = false;
+                        controlsVisible = true;
+                        cancelHide();
+                    } else if (playbackState == Player.STATE_READY) {
+                        ended = false;
+                        if (created.getPlayWhenReady()) scheduleHide();
+                    }
+                    updatePlaybackUi();
+                }
+
+                @Override
+                public void onIsPlayingChanged(boolean isPlaying) {
+                    if (player != created) return;
+                    if (isPlaying) {
+                        ended = false;
+                        playWhenReady = true;
+                        scheduleHide();
+                    } else {
+                        cancelHide();
+                    }
+                    updatePlaybackUi();
+                }
+            });
+            created.setMediaItem(record.request.toMediaItem(), startPosition);
+            created.setPlayWhenReady(autoPlay);
+            created.prepare();
+            position = startPosition;
+            playWhenReady = autoPlay;
+            durationMs = 0;
+            bufferedMs = 0;
+            ended = false;
+            updateProgressUi(position);
+            updatePlaybackUi();
+            showControls();
+        } catch (RuntimeException error) {
+            showError();
+        }
+    }
+
+    private void applyQueueUi() {
+        if (queue == null) return;
+        String title = queue.displayTitle();
+        toolbar.setTitle(title);
+        fullscreenTitle.setText(title);
+        fullscreenSubtitle.setText(getString(R.string.offline_player_subtitle_format, queue.total()));
+        fullscreenEpisodesMeta.setText(getString(R.string.offline_player_episode_position,
+                queue.currentNumber(), queue.total()));
+        if (queue.series) {
+            episodePanelMeta.setText(queue.seriesTitle + " · "
+                    + getString(R.string.downloads_episode_count, queue.total()));
+        } else {
+            episodePanelMeta.setText(R.string.offline_player_downloaded);
+        }
+        setButtonEnabled(fullscreenPrev, queue.previousPlayable() >= 0);
+        setButtonEnabled(fullscreenNext, queue.nextPlayable() >= 0);
+        episodeAdapter.submit(queue);
+        updateSpeedSelection();
+        updatePlaybackUi();
+    }
+
+    private void setButtonEnabled(ImageButton button, boolean enabled) {
+        button.setEnabled(enabled);
+        button.setAlpha(enabled ? 1f : 0.32f);
+    }
+
+    private void updatePlaybackUi() {
+        boolean playing = !ended && player != null && player.getPlayWhenReady()
+                && player.getPlaybackState() != Player.STATE_ENDED
+                && player.getPlaybackState() != Player.STATE_IDLE;
+        int icon;
+        int description;
+        if (ended) {
+            icon = R.drawable.offline_ic_player_replay;
+            description = R.string.offline_player_replay;
+        } else if (playing) {
+            icon = R.drawable.offline_ic_player_pause;
+            description = R.string.downloads_action_pause;
+        } else {
+            icon = R.drawable.offline_ic_player_play;
+            description = R.string.downloads_action_play;
+        }
+        portraitPlay.setImageResource(icon);
+        portraitPlay.setContentDescription(getString(description));
+        fullscreenPlay.setImageResource(icon);
+        fullscreenPlay.setContentDescription(getString(description));
+        if (!dragging) {
+            portraitSeekBar.setProgress(position, durationMs, bufferedMs);
+            fullscreenSeekBar.setProgress(position, durationMs, bufferedMs);
+            updateTimeTexts(position);
+        }
+        updateControlsVisibility();
+    }
+
+    private void updateControlsVisibility() {
+        boolean showControls = controlsVisible && !episodesOpen;
+        controlsPortrait.setVisibility(!fullscreen && showControls ? View.VISIBLE : View.GONE);
+        controlsFullscreen.setVisibility(fullscreen && showControls ? View.VISIBLE : View.GONE);
+        fullscreenSettingsPanel.setVisibility(fullscreen && showControls && settingsOpen
+                ? View.VISIBLE : View.GONE);
+        episodePanel.setVisibility(episodesOpen ? View.VISIBLE : View.GONE);
+        toolbar.setVisibility(fullscreen ? View.GONE : View.VISIBLE);
+    }
+
+    private void updateProgressFromPlayer() {
+        if (player == null) return;
+        long duration = player.getDuration();
+        if (duration != C.TIME_UNSET && duration > 0) durationMs = duration;
+        if (dragging) return;
+        long current = player.getCurrentPosition();
+        long buffered = player.getBufferedPosition();
+        position = current;
+        bufferedMs = buffered == C.TIME_UNSET ? 0
+                : (durationMs > 0 ? Math.min(buffered, durationMs) : Math.max(0, buffered));
+        updateProgressUi(position);
+    }
+
+    private void updateProgressUi(long displayPosition) {
+        long duration = Math.max(0, durationMs);
+        long clamped = Math.max(0, Math.min(duration > 0 ? duration : displayPosition, displayPosition));
+        portraitSeekBar.setProgress(clamped, duration, bufferedMs);
+        fullscreenSeekBar.setProgress(clamped, duration, bufferedMs);
+        updateTimeTexts(clamped);
+    }
+
+    private void updateTimeTexts(long displayPosition) {
+        String current = formatTime(displayPosition);
+        String total = formatTime(durationMs);
+        portraitTime.setText(current + " · " + total);
+        fullscreenTime.setText(current + " / " + total);
+    }
+
+    private static String formatTime(long ms) {
+        long totalSeconds = Math.max(0, ms) / 1000L;
+        long hours = totalSeconds / 3600L;
+        long minutes = (totalSeconds % 3600L) / 60L;
+        long seconds = totalSeconds % 60L;
+        if (hours > 0) return String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds);
+        return String.format(Locale.US, "%02d:%02d", minutes, seconds);
+    }
+
+    private void togglePlayback() {
+        if (player == null) return;
+        if (ended) {
+            ended = false;
+            position = 0;
+            player.seekTo(0);
+            player.setPlayWhenReady(true);
+            playWhenReady = true;
+            updateProgressFromPlayer();
+            updatePlaybackUi();
+            showControls();
+            return;
+        }
+        boolean target = !player.getPlayWhenReady();
+        if (target) {
+            player.play();
+            playWhenReady = true;
+            showControls();
+        } else {
+            player.pause();
+            playWhenReady = false;
+            cancelHide();
+            controlsVisible = true;
+            updatePlaybackUi();
+        }
+    }
+
+    private void skipBy(long deltaMs) {
+        if (player == null) return;
+        long duration = durationMs > 0 ? durationMs : player.getDuration();
+        long target = player.getCurrentPosition() + deltaMs;
+        if (target < 0) target = 0;
+        if (duration != C.TIME_UNSET && duration > 0 && target > duration) target = duration;
+        player.seekTo(target);
+        position = target;
+        if (ended && (duration == C.TIME_UNSET || duration <= 0 || target < duration)) {
+            ended = false;
+            updatePlaybackUi();
+        }
+        updateProgressFromPlayer();
+    }
+
+    private void selectSpeed(float speed, String label) {
+        currentSpeed = normalizeSpeed(speed);
+        if (player != null) player.setPlaybackSpeed(currentSpeed);
+        updateSpeedSelection();
+        Toast.makeText(this, getString(R.string.offline_player_speed_toast, label), Toast.LENGTH_SHORT).show();
+    }
+
+    private static float normalizeSpeed(float speed) {
+        for (float candidate : SPEEDS) {
+            if (Math.abs(candidate - speed) < 0.001f) return candidate;
+        }
+        return 1f;
+    }
+
+    private void updateSpeedSelection() {
+        for (int i = 0; i < speedChips.length; i++) {
+            speedChips[i].setSelected(Math.abs(currentSpeed - SPEEDS[i]) < 0.001f);
+        }
+    }
+
+    private void toggleSettings() {
+        if (!fullscreen) return;
+        settingsOpen = !settingsOpen;
+        if (settingsOpen) {
+            controlsVisible = true;
+            cancelHide();
+        } else {
+            scheduleHide();
+        }
+        updateControlsVisibility();
+    }
+
+    private void closeSettings() {
+        if (!settingsOpen) return;
+        settingsOpen = false;
+        updateControlsVisibility();
+        scheduleHide();
+    }
+
+    private void toggleEpisodes() {
+        if (episodesOpen) closeEpisodes();
+        else openEpisodes();
+    }
+
+    private void openEpisodes() {
+        if (queue == null) return;
+        episodesOpen = true;
+        settingsOpen = false;
+        controlsVisible = false;
+        cancelHide();
+        gestureLayer.cancelAll();
+        updateControlsVisibility();
+        int selection = Math.max(0, queue.currentIndex - 2);
+        episodeList.post(() -> episodeList.setSelection(selection));
+    }
+
+    private void closeEpisodes() {
+        if (!episodesOpen) return;
+        episodesOpen = false;
+        controlsVisible = true;
+        updateControlsVisibility();
+        scheduleHide();
+    }
+
+    private void playPrevious() {
+        if (queue == null) return;
+        int index = queue.previousPlayable();
+        if (index < 0) {
+            Toast.makeText(this, R.string.offline_player_first_episode, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        switchEpisode(index);
+    }
+
+    private void playNext() {
+        if (queue == null) return;
+        int index = queue.nextPlayable();
+        if (index < 0) {
+            Toast.makeText(this, R.string.offline_player_last_episode, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        switchEpisode(index);
+    }
+
+    private void switchEpisode(int index) {
+        if (queue == null || index < 0 || index >= queue.total()) return;
+        OfflinePlayerQueue.Entry entry = queue.entries.get(index);
+        if (!entry.playable()) return;
+        if (index == queue.currentIndex) {
+            closeEpisodes();
+            return;
+        }
+        if (player != null) player.pause();
+        gestureLayer.cancelAll();
+        seekFeedback.hideNow();
+        cancelHide();
+        episodesOpen = false;
+        settingsOpen = false;
+        controlsVisible = false;
+        dragging = false;
+        queue = queue.withCurrent(index);
+        position = 0;
+        playWhenReady = true;
+        currentId = entry.id;
+        updateControlsVisibility();
+        loadRecord(currentId, 0, true);
+    }
+
     private void setFullscreen(boolean enable) {
         if (fullscreen == enable) return;
         fullscreen = enable;
+        episodesOpen = false;
+        settingsOpen = false;
+        dragging = false;
         if (enable) {
             previousOrientation = getRequestedOrientation();
             fullscreenPortrait = isPortraitVideo();
             setRequestedOrientation(enterFullscreenOrientation(fullscreenPortrait));
         } else {
             fullscreenPortrait = false;
-            setRequestedOrientation(previousOrientation);
+            setRequestedOrientation(exitFullscreenOrientation(previousOrientation));
         }
         applyFullscreen();
+        showControls();
     }
 
     private void applyFullscreen() {
         root.setBackgroundColor(fullscreen ? Color.BLACK : Color.TRANSPARENT);
-        toolbar.setVisibility(fullscreen ? View.GONE : View.VISIBLE);
-        playerView.setFullscreenButtonState(fullscreen);
-        if (fullscreen) {
-            hideSystemUi();
-            playerView.showController();
-        } else {
-            showSystemUi();
-        }
+        if (fullscreen) hideSystemUi();
+        else showSystemUi();
+        updateControlsVisibility();
         ViewCompat.requestApplyInsets(root);
     }
 
@@ -178,68 +820,53 @@ public final class OfflinePlayerActivity extends AppCompatActivity {
         return size.height > size.width;
     }
 
-    @Override
-    protected void onStart() {
-        super.onStart();
-        String id = getIntent().getStringExtra(EXTRA_ID);
-        if (id == null) {
-            showError();
-            return;
-        }
-        try {
-            downloads = OfflineDownloads.get(this);
-        } catch (RuntimeException error) {
-            showError();
-            return;
-        }
-        int generation = ++loadGeneration;
-        reader.execute(() -> {
-            Download ready = null;
-            try {
-                ready = downloads.manager().getDownloadIndex().getDownload(id);
-            } catch (IOException | RuntimeException ignored) {
-                // The same error applies when the index or record is unavailable.
-            }
-            Download record = ready;
-            runOnUiThread(() -> {
-                if (isFinishing() || generation != loadGeneration) return;
-                if (record == null || record.state != Download.STATE_COMPLETED) showError();
-                else play(record);
-            });
-        });
+    private void showControls() {
+        controlsVisible = true;
+        updateControlsVisibility();
+        scheduleHide();
     }
 
-    private void play(Download record) {
-        toolbar.setTitle(downloads.title(record.request));
-        try {
-            player = new ExoPlayer.Builder(this)
-                    .setMediaSourceFactory(new DefaultMediaSourceFactory(downloads.playbackFactory(record.request)))
-                    .setAudioAttributes(AudioAttributes.DEFAULT, true)
-                    .build();
-            playerView.setPlayer(player);
-            playerView.setFullscreenButtonState(fullscreen);
-            if (fullscreen) hideSystemUi();
-            player.addListener(new Player.Listener() {
-                @Override
-                public void onPlayerError(PlaybackException error) {
-                    showError();
-                }
+    private void hideControls() {
+        controlsVisible = false;
+        settingsOpen = false;
+        cancelHide();
+        updateControlsVisibility();
+    }
 
-                @Override
-                public void onVideoSizeChanged(VideoSize size) {
-                    if (!fullscreen || size.width <= 0 || size.height <= 0) return;
-                    boolean portrait = size.height > size.width;
-                    if (portrait == fullscreenPortrait) return;
-                    fullscreenPortrait = portrait;
-                    setRequestedOrientation(enterFullscreenOrientation(portrait));
-                }
-            });
-            player.setMediaItem(record.request.toMediaItem(), position);
-            player.setPlayWhenReady(playWhenReady);
-            player.prepare();
-        } catch (RuntimeException error) {
-            showError();
+    private void scheduleHide() {
+        cancelHide();
+        if (!controlsVisible || episodesOpen || settingsOpen || dragging || ended) return;
+        if (player == null || !player.isPlaying()) return;
+        handler.postDelayed(hideControlsRunnable, CONTROLS_HIDE_DELAY_MS);
+    }
+
+    private void cancelHide() {
+        handler.removeCallbacks(hideControlsRunnable);
+    }
+
+    @Override
+    public void onSingleTap() {
+        if (episodesOpen) {
+            closeEpisodes();
+            return;
         }
+        if (settingsOpen) {
+            closeSettings();
+            return;
+        }
+        if (controlsVisible) hideControls();
+        else showControls();
+    }
+
+    @Override
+    public void onSkip(boolean forward, int totalSeconds) {
+        skipBy(forward ? SKIP_STEP_MS : -SKIP_STEP_MS);
+        seekFeedback.show(forward, totalSeconds);
+    }
+
+    @Override
+    public void onSkipEnd() {
+        seekFeedback.hideNow();
     }
 
     private void showError() {
@@ -249,13 +876,15 @@ public final class OfflinePlayerActivity extends AppCompatActivity {
     }
 
     @Override
-    protected void onSaveInstanceState(Bundle state) {
+    protected void onSaveInstanceState(@NonNull Bundle state) {
         savePosition();
+        state.putString(CURRENT_ID, currentId);
         state.putLong(POSITION, position);
         state.putBoolean(PLAY_WHEN_READY, playWhenReady);
         state.putBoolean(FULLSCREEN, fullscreen);
         state.putBoolean(FULLSCREEN_PORTRAIT, fullscreenPortrait);
         state.putInt(PREVIOUS_ORIENTATION, previousOrientation);
+        state.putFloat(SPEED, currentSpeed);
         super.onSaveInstanceState(state);
     }
 
@@ -263,6 +892,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity {
     public void onConfigurationChanged(@NonNull Configuration config) {
         super.onConfigurationChanged(config);
         if (fullscreen) hideSystemUi();
+        updateControlsVisibility();
         ViewCompat.requestApplyInsets(root);
     }
 
@@ -275,24 +905,107 @@ public final class OfflinePlayerActivity extends AppCompatActivity {
     @Override
     protected void onStop() {
         loadGeneration++;
-        if (player != null) {
-            savePosition();
-            playerView.setPlayer(null);
-            player.release();
-            player = null;
-        }
+        handler.removeCallbacks(progressTicker);
+        cancelHide();
+        gestureLayer.cancelAll();
+        seekFeedback.hideNow();
+        savePosition();
+        releasePlayer();
         super.onStop();
     }
 
     @Override
     protected void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
         reader.shutdownNow();
         super.onDestroy();
+    }
+
+    private void releasePlayer() {
+        if (player == null) return;
+        playerView.setPlayer(null);
+        player.release();
+        player = null;
     }
 
     private void savePosition() {
         if (player == null) return;
         position = player.getCurrentPosition();
-        playWhenReady = player.getPlayWhenReady();
+        playWhenReady = player.getPlayWhenReady() && !ended;
+    }
+
+    private final class EpisodeAdapter extends BaseAdapter {
+        @Nullable
+        private OfflinePlayerQueue.Queue queued;
+
+        void submit(@Nullable OfflinePlayerQueue.Queue next) {
+            queued = next;
+            notifyDataSetChanged();
+        }
+
+        @Override
+        public int getCount() {
+            return queued == null ? 0 : queued.total();
+        }
+
+        @Override
+        public OfflinePlayerQueue.Entry getItem(int position) {
+            return queued.entries.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public boolean areAllItemsEnabled() {
+            return false;
+        }
+
+        @Override
+        public boolean isEnabled(int position) {
+            return position >= 0 && position < getCount() && getItem(position).playable();
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            View view = convertView;
+            if (view == null) {
+                view = LayoutInflater.from(parent.getContext())
+                        .inflate(R.layout.item_offline_player_episode, parent, false);
+            }
+            OfflinePlayerQueue.Entry entry = getItem(position);
+            boolean current = position == queued.currentIndex;
+            boolean playable = entry.playable();
+            View card = view.findViewById(R.id.episode_row_card);
+            TextView name = view.findViewById(R.id.episode_row_name);
+            TextView stateView = view.findViewById(R.id.episode_row_state);
+            card.setBackgroundResource(current
+                    ? R.drawable.offline_player_episode_row_current_bg
+                    : R.drawable.offline_player_episode_row_bg);
+            card.setAlpha(playable ? 1f : 0.42f);
+            name.setText(entry.title);
+            int nameColor = current
+                    ? ContextCompat.getColor(OfflinePlayerActivity.this, R.color.offline_black)
+                    : ContextCompat.getColor(OfflinePlayerActivity.this, R.color.offline_white);
+            name.setTextColor(nameColor);
+            stateView.setText(stateLabel(entry, current));
+            stateView.setTextColor(current
+                    ? ContextCompat.getColor(OfflinePlayerActivity.this, R.color.offline_secondary)
+                    : 0x8CFFFFFF);
+            return view;
+        }
+
+        private int stateLabel(OfflinePlayerQueue.Entry entry, boolean current) {
+            if (current) return R.string.offline_player_now_playing;
+            return switch (entry.status) {
+                case READY -> R.string.offline_player_downloaded;
+                case DOWNLOADING -> R.string.downloads_active;
+                case PAUSED -> R.string.downloads_paused;
+                case FAILED -> R.string.downloads_failed;
+                case WAITING -> R.string.downloads_waiting;
+            };
+        }
     }
 }
