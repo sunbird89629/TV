@@ -23,4 +23,5 @@
     <string name="offline_player_cast">Cast</string>
     <string name="offline_player_info_label">Download info</string>
     <string name="offline_player_close_label">Close</string>
+    <string name="offline_player_notification_artist">Offline playback</string>
 </resources>

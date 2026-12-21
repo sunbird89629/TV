@@ -9,7 +9,7 @@
 - 引擎：`OfflineDownloads`（media3 DownloadManager、缓存、续传与移除）、`OfflineDownloaderFactory`、`OfflineKeys`、`OfflineMedia`、`OfflineRequestData`、`OfflinePendingStore`。
 - 剧组：`OfflineSeriesStore`（持久化状态）、`OfflineSeriesDownloads`（批量准备、暂停、继续、重试）。
 - 判定与身份：`DownloadTarget`（下载记录 id 与剧组 id）、`SourceFacts`、`DownloadPolicy`、`DownloadPlan`、`DownloadRejection`。
-- 界面与后台：`DownloadListActivity`、`OfflinePlayerActivity`、`OfflineDownloadService`，连同布局、文案、图标与清单组件。
+- 界面与后台：`DownloadListActivity`、`OfflinePlayerActivity`、`OfflinePlaybackService`、`OfflineDownloadService`，连同布局、文案、图标与清单组件。
 
 模块不包含站点、订阅和解析器知识。宿主通过一个端口接入：
 
@@ -60,6 +60,17 @@
 5. 自动下载复用离线下载队列，遵循「仅通过 Wi-Fi 下载」与同时下载任务数设置。下载设置中的「自动检查追剧更新」是全局开关；关闭后不再定时检查，仍可在追剧列表手动检查。
 
 追剧记录保存在应用私有 SharedPreferences（`offline_follow_library`），只存订阅指纹与封闭失败原因码，不保存订阅 URL 或含 token 的地址。定时检查使用系统 JobScheduler 持久化周期任务，进程重启与设备重启后仍会继续。
+
+## 锁屏与后台播放
+
+离线播放由 `:download` 模块的 `OfflinePlaybackService`（Media3 `MediaSessionService`）持有播放器，`OfflinePlayerActivity` 只通过 `MediaController` 绑定并展示界面。播放仍然只读取已下载缓存（`OfflineDownloads.playbackFactory`），不访问网络。
+
+1. 锁屏、按 Home 或切到后台后继续播放；通知栏和锁屏显示剧集标题与媒体控制（播放/暂停、上一集/下一集、进度条）。点击通知回到播放页当前进度，不重新开始。
+2. 按返回键/返回手势离开播放页后继续后台播放。全屏时返回先退出全屏。
+3. 一集播完自动播放队列中下一集已下载可播的剧集；最后一集播完停住并显示重播。
+4. 从最近任务划掉 App 时停止播放并释放服务。暂停状态下播放通知仍保留，可在系统媒体控制中操作。
+5. 播放器启用本地 WakeLock 与 `mediaPlayback` 前台服务，保证熄屏时 CPU 不休眠；音频焦点失焦和耳机拔出时自动暂停，恢复后继续。
+6. 播放进度不做跨进程持久化；进程被杀后后台播放随之结束，重新打开从对应入口开始播放。
 
 ## 构建状态
 

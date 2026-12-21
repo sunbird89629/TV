@@ -1,5 +1,6 @@
 package com.fongmi.download;
 
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
@@ -30,25 +31,24 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
-import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
-import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.offline.Download;
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.session.MediaController;
+import androidx.media3.session.SessionCommand;
+import androidx.media3.session.SessionError;
+import androidx.media3.session.SessionToken;
 import androidx.media3.ui.PlayerView;
 
 import com.google.android.material.color.MaterialColors;
+import com.google.common.util.concurrent.ListenableFuture;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -113,7 +113,13 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
 
     private String currentId;
     private OfflinePlayerQueue.Queue queue;
-    private ExoPlayer player;
+    private MediaController player;
+    @Nullable
+    private ListenableFuture<MediaController> controllerFuture;
+    @Nullable
+    private Player.Listener activeListener;
+    private int controllerGeneration;
+    private boolean pendingPlayCommand;
     private long position;
     private long durationMs;
     private long bufferedMs;
@@ -175,8 +181,10 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
             fullscreenPortrait = state.getBoolean(FULLSCREEN_PORTRAIT);
             previousOrientation = state.getInt(PREVIOUS_ORIENTATION, ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
             currentSpeed = normalizeSpeed(state.getFloat(SPEED, 1f));
+            pendingPlayCommand = currentId != null;
         } else {
             currentId = getIntent().getStringExtra(EXTRA_ID);
+            pendingPlayCommand = currentId != null;
         }
         gestureLayer.setListener(this);
         updateSpeedSelection();
@@ -361,10 +369,6 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     @Override
     protected void onStart() {
         super.onStart();
-        if (currentId == null) {
-            showError();
-            return;
-        }
         try {
             if (downloads == null) downloads = OfflineDownloads.get(this);
             if (seriesStore == null) seriesStore = new OfflineSeriesStore(this);
@@ -374,7 +378,10 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         }
         handler.removeCallbacks(progressTicker);
         handler.post(progressTicker);
-        loadRecord(currentId, position, playWhenReady);
+        if (currentId != null && queue == null) {
+            loadRecord(currentId, position, playWhenReady);
+        }
+        connectController();
     }
 
     private void loadRecord(String id, long startPosition, boolean autoPlay) {
@@ -401,139 +408,239 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     }
 
     private void onRecordLoaded(Download record, long startPosition, boolean autoPlay) {
-        releasePlayer();
         currentId = record.request.id;
-        queue = buildQueue(record);
-        position = Math.max(0, startPosition);
-        playWhenReady = autoPlay;
-        durationMs = 0;
-        bufferedMs = 0;
-        ended = false;
-        dragging = false;
-        settingsOpen = false;
-        episodesOpen = false;
-        play(record, position, autoPlay);
-    }
-
-    private OfflinePlayerQueue.Queue buildQueue(Download currentRecord) {
-        String id = currentRecord.request.id;
-        if (seriesStore != null) {
-            List<OfflineSeriesStore.Series> groups;
-            try {
-                groups = seriesStore.list();
-            } catch (RuntimeException error) {
-                groups = Collections.emptyList();
-            }
-            for (OfflineSeriesStore.Series group : groups) {
-                boolean contains = false;
-                for (OfflineSeriesStore.Episode episode : group.episodes()) {
-                    if (id.equals(episode.id())) {
-                        contains = true;
-                        break;
-                    }
-                }
-                if (!contains) continue;
-                List<OfflineSeriesStore.Episode> visible = new ArrayList<>();
-                for (OfflineSeriesStore.Episode episode : group.episodes()) {
-                    if (!isEpisodeRemoved(group, episode)) visible.add(episode);
-                }
-                List<OfflineSeriesStore.Episode> ordered = OfflineEpisodeOrder.order(group.title(), visible);
-                Map<String, OfflinePlayerQueue.Status> statuses = new HashMap<>();
-                for (OfflineSeriesStore.Episode episode : ordered) {
-                    statuses.put(episode.id(), OfflinePlayerQueue.statusOf(safeDownload(episode.id()), episode));
-                }
-                statuses.put(id, OfflinePlayerQueue.Status.READY);
-                OfflinePlayerQueue.Queue built = OfflinePlayerQueue.fromSeries(group.title(), id, ordered, statuses);
-                if (built != null) return built;
-            }
+        queue = OfflinePlayerQueue.load(downloads, seriesStore, record);
+        if (queue == null) {
+            showError();
+            return;
         }
-        return OfflinePlayerQueue.single(id, downloads.title(currentRecord.request));
-    }
-
-    private boolean isEpisodeRemoved(OfflineSeriesStore.Series group, OfflineSeriesStore.Episode episode) {
-        if (downloads != null) return downloads.isRemoved(episode.id());
-        return seriesStore != null && seriesStore.isRemoved(group.id(), episode.id());
-    }
-
-    @Nullable
-    private Download safeDownload(String id) {
-        if (downloads == null) return null;
-        try {
-            return downloads.download(id);
-        } catch (RuntimeException error) {
-            return null;
-        }
-    }
-
-    private void play(Download record, long startPosition, boolean autoPlay) {
-        applyQueueUi();
-        try {
-            final ExoPlayer created = new ExoPlayer.Builder(this)
-                    .setMediaSourceFactory(new DefaultMediaSourceFactory(downloads.playbackFactory(record.request)))
-                    .setAudioAttributes(AudioAttributes.DEFAULT, true)
-                    .build();
-            player = created;
-            playerView.setPlayer(created);
-            created.setPlaybackSpeed(currentSpeed);
-            if (fullscreen) hideSystemUi();
-            created.addListener(new Player.Listener() {
-                @Override
-                public void onPlayerError(@NonNull PlaybackException error) {
-                    if (player != created) return;
-                    showError();
-                }
-
-                @Override
-                public void onVideoSizeChanged(@NonNull VideoSize size) {
-                    if (player != created || !fullscreen || size.width <= 0 || size.height <= 0) return;
-                    boolean portrait = size.height > size.width;
-                    if (portrait == fullscreenPortrait) return;
-                    fullscreenPortrait = portrait;
-                    setRequestedOrientation(enterFullscreenOrientation(portrait));
-                }
-
-                @Override
-                public void onPlaybackStateChanged(int playbackState) {
-                    if (player != created) return;
-                    if (playbackState == Player.STATE_ENDED) {
-                        ended = true;
-                        playWhenReady = false;
-                        controlsVisible = true;
-                        cancelHide();
-                    } else if (playbackState == Player.STATE_READY) {
-                        ended = false;
-                        if (created.getPlayWhenReady()) scheduleHide();
-                    }
-                    updatePlaybackUi();
-                }
-
-                @Override
-                public void onIsPlayingChanged(boolean isPlaying) {
-                    if (player != created) return;
-                    if (isPlaying) {
-                        ended = false;
-                        playWhenReady = true;
-                        scheduleHide();
-                    } else {
-                        cancelHide();
-                    }
-                    updatePlaybackUi();
-                }
-            });
-            created.setMediaItem(record.request.toMediaItem(), startPosition);
-            created.setPlayWhenReady(autoPlay);
-            created.prepare();
-            position = startPosition;
+        if (player == null) {
+            position = Math.max(0, startPosition);
             playWhenReady = autoPlay;
             durationMs = 0;
             bufferedMs = 0;
             ended = false;
-            updateProgressUi(position);
-            updatePlaybackUi();
-            showControls();
-        } catch (RuntimeException error) {
-            showError();
+        } else {
+            MediaItem item = player.getCurrentMediaItem();
+            if (item != null && item.mediaId != null) {
+                int index = queue.indexOf(item.mediaId);
+                if (index >= 0) {
+                    currentId = item.mediaId;
+                    queue = queue.withCurrent(index);
+                }
+            }
+            ended = player.getPlaybackState() == Player.STATE_ENDED;
+            updateProgressFromPlayer();
         }
+        applyQueueUi();
+        updatePlaybackUi();
+        showControls();
+    }
+
+    private void connectController() {
+        if (player != null || controllerFuture != null) return;
+        final int generation = ++controllerGeneration;
+        SessionToken token = new SessionToken(this, new ComponentName(this, OfflinePlaybackService.class));
+        ListenableFuture<MediaController> future = new MediaController.Builder(this, token)
+                .setListener(new MediaController.Listener() {
+                    @Override
+                    public void onError(@NonNull MediaController controller, @NonNull SessionError error) {
+                        if (controller != player) return;
+                        showError();
+                    }
+                })
+                .buildAsync();
+        controllerFuture = future;
+        future.addListener(() -> {
+            if (generation != controllerGeneration) return;
+            controllerFuture = null;
+            MediaController connected;
+            try {
+                connected = future.get();
+            } catch (Exception error) {
+                if (!isFinishing() && !isDestroyed()) showError();
+                return;
+            }
+            if (isFinishing() || isDestroyed()) {
+                connected.release();
+                return;
+            }
+            attachController(connected);
+        }, ContextCompat.getMainExecutor(this));
+    }
+
+    private void attachController(MediaController connected) {
+        player = connected;
+        playerView.setPlayer(connected);
+        if (fullscreen) hideSystemUi();
+        activeListener = createPlayerListener(connected);
+        connected.addListener(activeListener);
+        if (pendingPlayCommand && currentId != null) {
+            pendingPlayCommand = false;
+            sendPlayCommand(currentId, position, playWhenReady, currentSpeed);
+            syncSpeedFromController(connected);
+            showControls();
+            return;
+        }
+        if (currentId == null) {
+            MediaItem item = connected.getCurrentMediaItem();
+            if (item == null || item.mediaId == null || item.mediaId.isEmpty()) {
+                showError();
+                return;
+            }
+            currentId = item.mediaId;
+            queue = null;
+            position = Math.max(0, connected.getCurrentPosition());
+            playWhenReady = connected.getPlayWhenReady();
+            loadRecord(currentId, position, playWhenReady);
+        }
+        syncSpeedFromController(connected);
+        if (queue != null) syncQueueFromController(connected);
+        updateProgressFromPlayer();
+        updatePlaybackUi();
+        showControls();
+    }
+
+    private Player.Listener createPlayerListener(final MediaController source) {
+        return new Player.Listener() {
+            @Override
+            public void onPlayerError(@NonNull PlaybackException error) {
+                if (player != source) return;
+                showError();
+            }
+
+            @Override
+            public void onVideoSizeChanged(@NonNull VideoSize size) {
+                if (player != source || !fullscreen || size.width <= 0 || size.height <= 0) return;
+                boolean portrait = size.height > size.width;
+                if (portrait == fullscreenPortrait) return;
+                fullscreenPortrait = portrait;
+                setRequestedOrientation(enterFullscreenOrientation(portrait));
+            }
+
+            @Override
+            public void onPlaybackStateChanged(int playbackState) {
+                if (player != source) return;
+                if (playbackState == Player.STATE_ENDED) {
+                    ended = true;
+                    playWhenReady = false;
+                    controlsVisible = true;
+                    cancelHide();
+                } else if (playbackState == Player.STATE_READY) {
+                    ended = false;
+                    if (source.getPlayWhenReady()) scheduleHide();
+                }
+                updatePlaybackUi();
+            }
+
+            @Override
+            public void onIsPlayingChanged(boolean isPlaying) {
+                if (player != source) return;
+                if (isPlaying) {
+                    ended = false;
+                    playWhenReady = true;
+                    scheduleHide();
+                } else {
+                    cancelHide();
+                }
+                updatePlaybackUi();
+            }
+
+            @Override
+            public void onMediaItemTransition(@Nullable MediaItem mediaItem, int reason) {
+                if (player != source) return;
+                onPlaybackItemChanged(mediaItem);
+            }
+
+            @Override
+            public void onPlaybackParametersChanged(@NonNull PlaybackParameters parameters) {
+                if (player != source) return;
+                syncSpeed(parameters.speed);
+            }
+        };
+    }
+
+    private void onPlaybackItemChanged(@Nullable MediaItem item) {
+        if (item == null || item.mediaId == null) return;
+        boolean changed = !item.mediaId.equals(currentId);
+        currentId = item.mediaId;
+        if (queue != null) {
+            int index = queue.indexOf(currentId);
+            if (index >= 0 && index != queue.currentIndex) {
+                queue = queue.withCurrent(index);
+                applyQueueUi();
+            }
+        }
+        if (changed) {
+            position = 0;
+            durationMs = 0;
+            bufferedMs = 0;
+            ended = false;
+        }
+        if (player != null) {
+            updateProgressFromPlayer();
+            updatePlaybackUi();
+        }
+    }
+
+    private void syncSpeedFromController(@NonNull MediaController connected) {
+        syncSpeed(connected.getPlaybackParameters().speed);
+    }
+
+    private void syncSpeed(float speed) {
+        float normalized = normalizeSpeed(speed);
+        if (Math.abs(normalized - currentSpeed) < 0.001f) return;
+        currentSpeed = normalized;
+        updateSpeedSelection();
+    }
+
+    private void syncQueueFromController(@NonNull MediaController connected) {
+        if (queue == null) return;
+        MediaItem item = connected.getCurrentMediaItem();
+        if (item == null || item.mediaId == null) return;
+        int index = queue.indexOf(item.mediaId);
+        if (index < 0) return;
+        currentId = item.mediaId;
+        if (index != queue.currentIndex) {
+            queue = queue.withCurrent(index);
+            applyQueueUi();
+        }
+    }
+
+    private void sendPlayCommand(@Nullable String id, long startPosition, boolean autoPlay, float speed) {
+        if (player == null || id == null) return;
+        Bundle args = new Bundle();
+        args.putString(OfflinePlaybackService.ARG_ID, id);
+        args.putLong(OfflinePlaybackService.ARG_POSITION, Math.max(0L, startPosition));
+        args.putBoolean(OfflinePlaybackService.ARG_AUTOPLAY, autoPlay);
+        args.putFloat(OfflinePlaybackService.ARG_SPEED, speed);
+        player.sendCustomCommand(
+                new SessionCommand(OfflinePlaybackService.COMMAND_PLAY_ACTION, Bundle.EMPTY), args);
+    }
+
+    private void releaseController() {
+        if (controllerFuture != null) {
+            MediaController.releaseFuture(controllerFuture);
+            controllerFuture = null;
+        }
+        if (player == null) return;
+        if (activeListener != null) {
+            player.removeListener(activeListener);
+            activeListener = null;
+        }
+        playerView.setPlayer(null);
+        player.release();
+        player = null;
+    }
+
+    private int findPlaylistIndex(@Nullable String id) {
+        if (player == null || id == null) return -1;
+        int count = player.getMediaItemCount();
+        for (int i = 0; i < count; i++) {
+            MediaItem item = player.getMediaItemAt(i);
+            if (item != null && id.equals(item.mediaId)) return i;
+        }
+        return -1;
     }
 
     private void applyQueueUi() {
@@ -771,7 +878,8 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
             closeEpisodes();
             return;
         }
-        if (player != null) player.pause();
+        int playlistIndex = findPlaylistIndex(entry.id);
+        if (playlistIndex < 0) return;
         gestureLayer.cancelAll();
         seekFeedback.hideNow();
         cancelHide();
@@ -779,12 +887,10 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         settingsOpen = false;
         controlsVisible = false;
         dragging = false;
-        queue = queue.withCurrent(index);
-        position = 0;
-        playWhenReady = true;
-        currentId = entry.id;
+        ended = false;
+        player.seekTo(playlistIndex, 0);
+        player.setPlayWhenReady(true);
         updateControlsVisibility();
-        loadRecord(currentId, 0, true);
     }
 
     private void setFullscreen(boolean enable) {
@@ -903,14 +1009,37 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String requested = intent.getStringExtra(EXTRA_ID);
+        if (requested == null) return;
+        currentId = requested;
+        position = 0;
+        playWhenReady = true;
+        ended = false;
+        dragging = false;
+        settingsOpen = false;
+        episodesOpen = false;
+        queue = null;
+        loadRecord(currentId, position, playWhenReady);
+        if (player != null) {
+            sendPlayCommand(currentId, position, playWhenReady, currentSpeed);
+        } else {
+            pendingPlayCommand = true;
+        }
+    }
+
+    @Override
     protected void onStop() {
         loadGeneration++;
+        controllerGeneration++;
         handler.removeCallbacks(progressTicker);
         cancelHide();
         gestureLayer.cancelAll();
         seekFeedback.hideNow();
         savePosition();
-        releasePlayer();
+        releaseController();
         super.onStop();
     }
 
@@ -918,14 +1047,9 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     protected void onDestroy() {
         handler.removeCallbacksAndMessages(null);
         reader.shutdownNow();
+        controllerGeneration++;
+        releaseController();
         super.onDestroy();
-    }
-
-    private void releasePlayer() {
-        if (player == null) return;
-        playerView.setPlayer(null);
-        player.release();
-        player = null;
     }
 
     private void savePosition() {

@@ -110,4 +110,58 @@ public class OfflinePlayerQueueTest {
         assertEquals(12, OfflineEpisodeOrder.episodeNumber(OfflineEpisodeOrder.episodeName("三体", prefixed)));
         assertEquals(7, OfflineEpisodeOrder.episodeNumber(OfflineEpisodeOrder.episodeName("三体", numbered)));
     }
+
+    @Test
+    public void playableIndicesFollowQueueOrderAndSkipUnavailableEntries() {
+        List<OfflineSeriesStore.Episode> ordered = List.of(
+                episode("e1", "第1集"),
+                episode("e2", "第2集"),
+                episode("e3", "第3集"),
+                episode("e4", "第4集"));
+        Map<String, Status> statuses = Map.of(
+                "e1", Status.READY,
+                "e2", Status.DOWNLOADING,
+                "e3", Status.PAUSED,
+                "e4", Status.READY);
+        Queue queue = OfflinePlayerQueue.fromSeries("标题", "e1", ordered, statuses);
+        assertNotNull(queue);
+
+        assertEquals(List.of(0, 3), OfflinePlayerQueue.playableIndices(queue));
+        assertEquals(List.of(), OfflinePlayerQueue.playableIndices(null));
+
+        Queue none = OfflinePlayerQueue.fromSeries("标题", "e1", ordered, Map.of(
+                "e1", Status.FAILED,
+                "e2", Status.PAUSED,
+                "e3", Status.DOWNLOADING,
+                "e4", Status.WAITING));
+        assertNotNull(none);
+        assertEquals(List.of(), OfflinePlayerQueue.playableIndices(none));
+    }
+
+    @Test
+    public void entryDisplayTitleMatchesCurrentTitleAndHandlesSingle() {
+        List<OfflineSeriesStore.Episode> ordered = List.of(
+                episode("e1", "第1集"),
+                episode("e2", "第2集"));
+        Queue series = OfflinePlayerQueue.fromSeries("三体", "e2", ordered,
+                Map.of("e1", Status.READY, "e2", Status.READY));
+        assertNotNull(series);
+
+        assertEquals("三体 · 第2集", OfflinePlayerQueue.entryDisplayTitle(series, 1));
+        assertEquals(series.displayTitle(), OfflinePlayerQueue.entryDisplayTitle(series, series.currentIndex));
+        assertEquals("", OfflinePlayerQueue.entryDisplayTitle(series, -1));
+        assertEquals("", OfflinePlayerQueue.entryDisplayTitle(series, 2));
+
+        Queue single = OfflinePlayerQueue.single("video-1", "独立视频");
+        assertEquals("独立视频", OfflinePlayerQueue.entryDisplayTitle(single, 0));
+        assertEquals("", OfflinePlayerQueue.entryDisplayTitle(null, 0));
+    }
+
+    @Test
+    public void indexOfFindsEntryById() {
+        Queue single = OfflinePlayerQueue.single("video-1", "独立视频");
+        assertEquals(0, single.indexOf("video-1"));
+        assertEquals(-1, single.indexOf("missing"));
+        assertEquals(-1, single.indexOf(null));
+    }
 }

@@ -2,4 +2,6 @@
 <resources>
     <string name="offline_download_channel_name">離線下載</string>
     <string name="offline_download_channel_description">無網路時也能觀看已下載的影片</string>
+    <string name="offline_player_channel_name">離線播放</string>
+    <string name="offline_player_channel_description">鎖屏或切到背景後繼續播放已下載的影片</string>
 </resources>

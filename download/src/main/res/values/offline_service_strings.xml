@@ -2,4 +2,6 @@
 <resources>
     <string name="offline_download_channel_name">Offline downloads</string>
     <string name="offline_download_channel_description">Downloaded videos available without a network connection</string>
+    <string name="offline_player_channel_name">Offline playback</string>
+    <string name="offline_player_channel_description">Continue playing downloaded videos when the screen is locked</string>
 </resources>

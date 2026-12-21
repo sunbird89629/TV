@@ -23,4 +23,5 @@
     <string name="offline_player_cast">投放</string>
     <string name="offline_player_info_label">下載資訊</string>
     <string name="offline_player_close_label">關閉</string>
+    <string name="offline_player_notification_artist">離線播放</string>
 </resources>

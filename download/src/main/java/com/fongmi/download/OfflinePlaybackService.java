@@ -1,0 +1,294 @@
+package com.fongmi.download;
+
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Intent;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MediaMetadata;
+import androidx.media3.common.Player;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.offline.Download;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.source.MediaSource;
+import androidx.media3.session.DefaultMediaNotificationProvider;
+import androidx.media3.session.MediaSession;
+import androidx.media3.session.MediaSessionService;
+import androidx.media3.session.SessionCommand;
+import androidx.media3.session.SessionError;
+import androidx.media3.session.SessionResult;
+import androidx.media3.session.SessionCommands;
+
+import com.google.common.util.concurrent.Futures;
+import com.google.common.util.concurrent.ListenableFuture;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+
+/**
+ * Background owner of the offline player.
+ *
+ * <p>Holding the {@link ExoPlayer} in a {@link MediaSessionService} lets downloaded episodes keep
+ * playing while the screen is locked or the player activity is in the background. The session
+ * exposes lock screen and notification controls, and the activity only connects as a
+ * {@code MediaController} to observe and drive the same player.</p>
+ *
+ * <p>Playback stays strictly local: every playlist item is built from
+ * {@link OfflineDownloads#playbackFactory} which only reads the download cache.</p>
+ */
+public final class OfflinePlaybackService extends MediaSessionService {
+
+    static final String COMMAND_PLAY_ACTION = "com.fongmi.download.action.PLAY_OFFLINE";
+    static final String ARG_ID = "id";
+    static final String ARG_POSITION = "position";
+    static final String ARG_AUTOPLAY = "autoplay";
+    static final String ARG_SPEED = "speed";
+
+    private static final String CHANNEL_ID = "offline_playback";
+    private static final int NOTIFICATION_ID = 5904;
+    private static final float[] SPEEDS = {1f, 1.25f, 1.5f, 2f};
+    private static final SessionCommand COMMAND_PLAY_OFFLINE = new SessionCommand(COMMAND_PLAY_ACTION, Bundle.EMPTY);
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService loader = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "offline-playback-load");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    private OfflineDownloads downloads;
+    private OfflineSeriesStore seriesStore;
+    private ExoPlayer player;
+    private MediaSession session;
+    private int loadGeneration;
+    private boolean released;
+
+    private final MediaSession.Callback sessionCallback = new MediaSession.Callback() {
+        @NonNull
+        @Override
+        public MediaSession.ConnectionResult onConnect(@NonNull MediaSession session, @NonNull MediaSession.ControllerInfo controller) {
+            SessionCommands commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                    .add(COMMAND_PLAY_OFFLINE)
+                    .build();
+            return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                    .setAvailableSessionCommands(commands)
+                    .build();
+        }
+
+        @NonNull
+        @Override
+        public ListenableFuture<SessionResult> onCustomCommand(@NonNull MediaSession session,
+                                                               @NonNull MediaSession.ControllerInfo controller,
+                                                               @NonNull SessionCommand customCommand,
+                                                               @NonNull Bundle args) {
+            if (!COMMAND_PLAY_OFFLINE.customAction.equals(customCommand.customAction)) {
+                return MediaSession.Callback.super.onCustomCommand(session, controller, customCommand, args);
+            }
+            String id = args.getString(ARG_ID);
+            if (id == null || id.isEmpty()) {
+                return Futures.immediateFuture(new SessionResult(SessionError.ERROR_BAD_VALUE));
+            }
+            long position = Math.max(0L, args.getLong(ARG_POSITION, 0L));
+            boolean autoplay = args.getBoolean(ARG_AUTOPLAY, true);
+            float speed = normalizeSpeed(args.getFloat(ARG_SPEED, 1f));
+            boolean accepted = playOffline(id, position, autoplay, speed);
+            return Futures.immediateFuture(new SessionResult(
+                    accepted ? SessionResult.RESULT_SUCCESS : SessionError.ERROR_UNKNOWN));
+        }
+    };
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        downloads = OfflineDownloads.get(this);
+        seriesStore = new OfflineSeriesStore(this);
+        player = new ExoPlayer.Builder(this)
+                .setAudioAttributes(AudioAttributes.DEFAULT, true)
+                .setHandleAudioBecomingNoisy(true)
+                .setWakeMode(C.WAKE_MODE_LOCAL)
+                .build();
+        player.setRepeatMode(Player.REPEAT_MODE_OFF);
+        // Lock screen "previous" should move to the previous episode like the in-app control,
+        // instead of restarting the current episode when it has played for more than 3 seconds.
+        player.setMaxSeekToPreviousPositionMs(Long.MAX_VALUE);
+        session = new MediaSession.Builder(this, player)
+                .setId("offline-playback")
+                .setSessionActivity(openPlayerIntent())
+                .setCallback(sessionCallback)
+                .build();
+        setupNotification();
+    }
+
+    @Nullable
+    @Override
+    public MediaSession onGetSession(@NonNull MediaSession.ControllerInfo controllerInfo) {
+        return session;
+    }
+
+    private PendingIntent openPlayerIntent() {
+        Intent intent = new Intent(this, OfflinePlayerActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        return PendingIntent.getActivity(this, 0, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private void setupNotification() {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager != null) {
+            NotificationChannel channel = new NotificationChannel(
+                    CHANNEL_ID,
+                    getString(R.string.offline_player_channel_name),
+                    NotificationManager.IMPORTANCE_LOW);
+            channel.setDescription(getString(R.string.offline_player_channel_description));
+            manager.createNotificationChannel(channel);
+        }
+        DefaultMediaNotificationProvider provider = new DefaultMediaNotificationProvider.Builder(this)
+                .setChannelId(CHANNEL_ID)
+                .setChannelName(R.string.offline_player_channel_name)
+                .setNotificationId(NOTIFICATION_ID)
+                .build();
+        provider.setSmallIcon(R.drawable.offline_ic_notification);
+        setMediaNotificationProvider(provider);
+    }
+
+    /**
+     * Starts or switches offline playback. Returns false only when the request could not be
+     * accepted; asynchronous load failures are reported through the session error callback.
+     */
+    private boolean playOffline(String id, long positionMs, boolean autoplay, float speed) {
+        if (released || id == null || id.isEmpty()) return false;
+        int existing = findPlaylistIndex(id);
+        if (existing >= 0) {
+            boolean current = existing == player.getCurrentMediaItemIndex();
+            int state = player.getPlaybackState();
+            if (current && state != Player.STATE_IDLE && state != Player.STATE_ENDED) {
+                if (autoplay) player.play();
+                else player.pause();
+            } else {
+                long start = current ? positionMs : 0L;
+                player.seekTo(existing, Math.max(0L, start));
+                player.setPlayWhenReady(autoplay);
+            }
+            return true;
+        }
+        final int generation = ++loadGeneration;
+        try {
+            loader.execute(() -> loadRecord(generation, id, positionMs, autoplay, speed));
+        } catch (RejectedExecutionException ignored) {
+            return false;
+        }
+        return true;
+    }
+
+    private int findPlaylistIndex(String id) {
+        for (int i = 0; i < player.getMediaItemCount(); i++) {
+            MediaItem item = player.getMediaItemAt(i);
+            if (item != null && id.equals(item.mediaId)) return i;
+        }
+        return -1;
+    }
+
+    private void loadRecord(int generation, String id, long positionMs, boolean autoplay, float speed) {
+        Download record = null;
+        try {
+            record = downloads.manager().getDownloadIndex().getDownload(id);
+        } catch (Exception ignored) {
+            // Treated as a missing record below.
+        }
+        Download loaded = record;
+        main.post(() -> {
+            if (released || generation != loadGeneration) return;
+            if (loaded == null || loaded.state != Download.STATE_COMPLETED) {
+                sendError();
+                return;
+            }
+            try {
+                applyRecord(loaded, positionMs, autoplay, speed);
+            } catch (RuntimeException error) {
+                sendError();
+            }
+        });
+    }
+
+    private void applyRecord(Download record, long positionMs, boolean autoplay, float speed) {
+        OfflinePlayerQueue.Queue queue = OfflinePlayerQueue.load(downloads, seriesStore, record);
+        if (queue == null) {
+            sendError();
+            return;
+        }
+        int requestedEntry = queue.indexOf(record.request.id);
+        List<Integer> playable = OfflinePlayerQueue.playableIndices(queue);
+        List<MediaSource> sources = new ArrayList<>();
+        int startIndex = -1;
+        for (int entryIndex : playable) {
+            OfflinePlayerQueue.Entry entry = queue.entries.get(entryIndex);
+            Download episode = downloads.download(entry.id);
+            if (episode == null || episode.state != Download.STATE_COMPLETED) continue;
+            MediaMetadata metadata = new MediaMetadata.Builder()
+                    .setTitle(OfflinePlayerQueue.entryDisplayTitle(queue, entryIndex))
+                    .setArtist(getString(R.string.offline_player_notification_artist))
+                    .build();
+            MediaItem item = episode.request.toMediaItem(new MediaItem.Builder().setMediaMetadata(metadata));
+            sources.add(new DefaultMediaSourceFactory(downloads.playbackFactory(episode.request))
+                    .createMediaSource(item));
+            if (entryIndex == requestedEntry) startIndex = sources.size() - 1;
+        }
+        if (sources.isEmpty() || startIndex < 0) {
+            sendError();
+            return;
+        }
+        player.setMediaSources(sources, startIndex, Math.max(0L, positionMs));
+        player.setPlaybackSpeed(normalizeSpeed(speed));
+        player.setPlayWhenReady(autoplay);
+        player.prepare();
+    }
+
+    private void sendError() {
+        if (session == null) return;
+        session.sendError(new SessionError(SessionError.ERROR_UNKNOWN, "Cannot play offline download"));
+    }
+
+    private static float normalizeSpeed(float speed) {
+        for (float candidate : SPEEDS) {
+            if (Math.abs(candidate - speed) < 0.001f) return candidate;
+        }
+        return 1f;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        if (player != null) {
+            player.stop();
+            player.clearMediaItems();
+        }
+        stopSelf();
+    }
+
+    @Override
+    public void onDestroy() {
+        released = true;
+        loadGeneration++;
+        main.removeCallbacksAndMessages(null);
+        loader.shutdownNow();
+        if (session != null) {
+            session.release();
+            session = null;
+        }
+        if (player != null) {
+            player.release();
+            player = null;
+        }
+        super.onDestroy();
+    }
+}

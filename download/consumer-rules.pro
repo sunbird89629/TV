@@ -3,4 +3,5 @@
 -keep class com.fongmi.download.OfflineDownloadService { *; }
 -keep class com.fongmi.download.DownloadListActivity { *; }
 -keep class com.fongmi.download.OfflinePlayerActivity { *; }
+-keep class com.fongmi.download.OfflinePlaybackService { *; }
 -keep class androidx.media3.exoplayer.scheduler.PlatformScheduler$PlatformSchedulerService { *; }
