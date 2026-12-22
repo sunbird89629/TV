@@ -93,6 +93,16 @@
             android:theme="@style/Theme.Crash" />
 
         <activity
+            android:name=".ui.activity.ErrorLogActivity"
+            android:exported="false"
+            android:theme="@style/Theme.App" />
+
+        <activity
+            android:name=".ui.activity.ErrorDetailActivity"
+            android:exported="false"
+            android:theme="@style/Theme.App" />
+
+        <activity
             android:name=".ui.activity.RestartActivity"
             android:exported="false"
             android:excludeFromRecents="true"

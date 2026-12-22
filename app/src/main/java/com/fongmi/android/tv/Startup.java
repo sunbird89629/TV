@@ -8,6 +8,8 @@ import androidx.startup.Initializer;
 import com.fongmi.android.tv.event.EventIndex;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.activity.CrashActivity;
+import com.fongmi.diagnostics.Diagnostics;
+import com.fongmi.diagnostics.HostInfo;
 import com.github.catvod.bean.Doh;
 import com.github.catvod.net.OkHttp;
 import com.orhanobut.logger.AndroidLogAdapter;
@@ -27,6 +29,7 @@ public class Startup implements Initializer<Void> {
     @Override
     public Void create(@NonNull Context context) {
         CaocConfig.Builder.create().trackActivities(true).backgroundMode(CaocConfig.BACKGROUND_MODE_SILENT).errorActivity(CrashActivity.class).apply();
+        Diagnostics.install(context, new HostInfo(BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, BuildConfig.FLAVOR, BuildConfig.BUILD_TYPE));
         Logger.addLogAdapter(new AndroidLogAdapter(PrettyFormatStrategy.newBuilder().methodCount(0).showThreadInfo(false).tag("TV").build()));
         EventBus.builder().addIndex(new EventIndex()).installDefaultEventBus();
         OkHttp.dns().setDoh(() -> Doh.objectFrom(Setting.getDoh()));

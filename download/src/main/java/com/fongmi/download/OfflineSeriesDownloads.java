@@ -8,6 +8,7 @@ import androidx.annotation.Nullable;
 import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.offline.Download;
 
+import com.fongmi.diagnostics.Diagnostics;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -554,6 +555,14 @@ public final class OfflineSeriesDownloads {
         } catch (RuntimeException e) {
             ACTIVE_BATCHES.remove(key);
             PREPARING.remove(key);
+            try {
+                Map<String, String> details = new LinkedHashMap<>();
+                details.put("groupId", batch.id());
+                details.put("title", batch.title());
+                Diagnostics.record(Diagnostics.CATEGORY_OFFLINE, "offline.series.start_failed",
+                        "Series batch could not start: " + e.getClass().getSimpleName(), e, details);
+            } catch (Throwable ignored) {
+            }
             return false;
         }
     }
@@ -693,7 +702,7 @@ public final class OfflineSeriesDownloads {
                     update(store, groupId, id, removed(removals, id)
                             ? OfflineSeriesStore.State.PENDING
                             : OfflineSeriesStore.State.FAILED,
-                            removed(removals, id) ? null : OfflineSeriesStore.Reason.RESOLUTION_FAILED);
+                            removed(removals, id) ? null : OfflineSeriesStore.Reason.RESOLUTION_FAILED, e);
                     continue;
                 }
                 if (removed(removals, id)) {
@@ -733,7 +742,7 @@ public final class OfflineSeriesDownloads {
                         // for the queued rerun instead of showing a failure reason.
                         update(store, groupId, id, OfflineSeriesStore.State.PENDING);
                     } else {
-                        update(store, groupId, id, OfflineSeriesStore.State.FAILED, failureReason(error));
+                        update(store, groupId, id, OfflineSeriesStore.State.FAILED, failureReason(error), error);
                     }
                     continue;
                 }
@@ -752,7 +761,7 @@ public final class OfflineSeriesDownloads {
                 update(store, groupId, id, removed(removals, id)
                         ? OfflineSeriesStore.State.PENDING
                         : OfflineSeriesStore.State.FAILED,
-                        removed(removals, id) ? null : failureReason(e));
+                        removed(removals, id) ? null : failureReason(e), e);
             }
         }
     }
@@ -1177,11 +1186,31 @@ public final class OfflineSeriesDownloads {
 
     private static void update(@Nullable OfflineSeriesStore store, String seriesId, String episodeId, OfflineSeriesStore.State state,
                                @Nullable OfflineSeriesStore.Reason reason) {
-        if (store == null) return;
+        update(store, seriesId, episodeId, state, reason, null);
+    }
+
+    private static void update(@Nullable OfflineSeriesStore store, String seriesId, String episodeId, OfflineSeriesStore.State state,
+                               @Nullable OfflineSeriesStore.Reason reason, @Nullable Throwable error) {
+        if (store != null) {
+            try {
+                store.update(seriesId, episodeId, state, reason);
+            } catch (RuntimeException ignored) {
+                // Keep preparing the remaining episodes.
+            }
+        }
+        if (state == OfflineSeriesStore.State.FAILED) reportEpisodeFailure(seriesId, episodeId, reason, error);
+    }
+
+    private static void reportEpisodeFailure(String seriesId, String episodeId,
+                                             @Nullable OfflineSeriesStore.Reason reason, @Nullable Throwable error) {
         try {
-            store.update(seriesId, episodeId, state, reason);
-        } catch (RuntimeException ignored) {
-            // Keep preparing the remaining episodes.
+            Map<String, String> details = new LinkedHashMap<>();
+            details.put("groupId", seriesId == null ? "" : seriesId);
+            details.put("episodeId", episodeId == null ? "" : episodeId);
+            if (reason != null) details.put("reason", reason.name());
+            String message = "Series episode failed" + (reason == null ? "" : ": " + reason.name());
+            Diagnostics.record(Diagnostics.CATEGORY_OFFLINE, "offline.series.episode_failed", message, error, details);
+        } catch (Throwable ignored) {
         }
     }
 

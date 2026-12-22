@@ -62,6 +62,7 @@ import com.fongmi.android.tv.setting.SpeedSetting;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Util;
+import com.fongmi.diagnostics.Diagnostics;
 import com.google.common.net.HttpHeaders;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
@@ -72,6 +73,7 @@ import org.json.JSONException;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -1310,15 +1312,21 @@ public class PlayerManager implements ParseCallback {
 
         @Override
         public void onPlayerError(@NonNull PlaybackException e) {
-            PlaybackLog.recordError(PlaybackLog.capture(PlayerManager.this), e);
+            JsonObject playback = PlaybackLog.capture(PlayerManager.this);
+            PlaybackLog.recordError(playback, e);
             if (LogSession.get().isRunning()) Log.e("TV-Playback", "player=" + Integer.toHexString(System.identityHashCode(player)) + " event=playerError playbackId=" + playbackId + " attempt=" + playbackAttempt + " code=" + e.getErrorCodeName());
-            if (spec == null) return;
+            if (spec == null) {
+                reportPlayerError(e, "NO_SPEC");
+                return;
+            }
             clearPreload();
             if (engine.getType() == PlayerEngine.Type.MPV && e.errorCode == PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED && !mpvDrmExoFallback) {
+                reportPlayerError(e, "DRM_FALLBACK");
                 fallbackToExoForDrm();
                 return;
             }
             PlayerEngine.ErrorAction action = engine.handleError(e);
+            reportPlayerError(e, action.name());
             if (action != PlayerEngine.ErrorAction.RECOVERED) App.removeCallbacks(runnable);
             switch (action) {
                 case REFRESH -> handleRefreshError(e);
@@ -1327,4 +1335,20 @@ public class PlayerManager implements ParseCallback {
             }
         }
     };
+
+    private void reportPlayerError(PlaybackException error, String action) {
+        try {
+            Map<String, String> details = new LinkedHashMap<>();
+            details.put("engine", String.valueOf(getEngine()));
+            details.put("playbackId", String.valueOf(playbackId));
+            details.put("attempt", String.valueOf(playbackAttempt));
+            details.put("errorCodeName", String.valueOf(error.getErrorCodeName()));
+            details.put("errorCode", String.valueOf(error.errorCode));
+            details.put("action", action == null ? "UNKNOWN" : action);
+            String message = error.getErrorCodeName();
+            if (error.getMessage() != null && !error.getMessage().isEmpty()) message += ": " + error.getMessage();
+            Diagnostics.record(Diagnostics.CATEGORY_PLAYER, "player.error", message, error, details);
+        } catch (Throwable ignored) {
+        }
+    }
 }

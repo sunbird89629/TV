@@ -70,3 +70,8 @@ Desktop.ini
 !download/src/test/java/
 !download/src/test/java/com/fongmi/download/
 !download/src/test/java/com/fongmi/download/*
+# Unit tests for the diagnostics module are tracked explicitly as well.
+!diagnostics/src/test/
+!diagnostics/src/test/java/
+!diagnostics/src/test/java/com/fongmi/diagnostics/
+!diagnostics/src/test/java/com/fongmi/diagnostics/*

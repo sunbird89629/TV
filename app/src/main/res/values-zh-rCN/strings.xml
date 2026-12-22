@@ -611,4 +611,42 @@
 
     <string name="native_play">原生播放</string>
     <string name="native_play_empty">还没有捕获到视频流，先让它在 WebView 里播起来</string>
+
+    <!-- Error logs -->
+    <string name="setting_error_log">异常日志</string>
+    <string name="error_log_master">收集异常日志</string>
+    <string name="error_log_master_desc">仅保存在本设备，不会自动上传</string>
+    <string name="error_log_categories">收集类型</string>
+    <string name="error_log_category_crash">崩溃与 ANR</string>
+    <string name="error_log_category_player">播放器错误</string>
+    <string name="error_log_category_offline">离线下载与追剧错误</string>
+    <string name="error_log_category_spider">爬虫、配置与接口错误</string>
+    <string name="error_log_stats">记录：%1$d 条 · %2$s</string>
+    <string name="error_log_anr_note">Android 11 及以上会在应用下次启动时收集 ANR 信息。</string>
+    <string name="error_log_export">导出/分享日志</string>
+    <string name="error_log_clear">清空日志</string>
+    <string name="error_log_clear_title">清空异常日志？</string>
+    <string name="error_log_clear_message">本设备上保存的所有异常日志都会被删除。</string>
+    <string name="error_log_clear_positive">清空</string>
+    <string name="error_log_cancel">取消</string>
+    <string name="error_log_close">关闭</string>
+    <string name="error_log_empty">暂无异常日志</string>
+    <string name="error_log_no_logs">暂无可导出的日志</string>
+    <string name="error_log_export_failed">导出日志失败</string>
+    <string name="error_log_export_chooser">分享异常日志</string>
+    <string name="error_log_recent">最近记录</string>
+    <string name="error_log_row_title">%1$s · %2$s · %3$s</string>
+    <string name="error_log_summary_count">%1$d 条</string>
+    <string name="error_log_summary_disabled">已关闭</string>
+
+    <string name="error_log_detail_title">错误详情</string>
+    <string name="error_log_detail_info">运行信息</string>
+    <string name="error_log_detail_fields">上下文字段</string>
+    <string name="error_log_detail_stack">堆栈</string>
+    <string name="error_log_detail_thread">线程</string>
+    <string name="error_log_detail_app">应用</string>
+    <string name="error_log_detail_device">设备</string>
+    <string name="error_log_detail_process">进程</string>
+    <string name="error_log_detail_empty">（空）</string>
+    <string name="error_log_detail_missing">记录已不存在</string>
 </resources>

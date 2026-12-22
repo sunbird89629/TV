@@ -24,6 +24,7 @@ import com.fongmi.android.tv.player.media.LocalSubtitleScanner;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.Sniffer;
 import com.fongmi.android.tv.utils.SourceUrl;
+import com.fongmi.diagnostics.Diagnostics;
 import com.github.catvod.crawler.Spider;
 import com.github.catvod.crawler.SpiderDebug;
 import com.github.catvod.utils.Trans;
@@ -38,6 +39,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -52,12 +54,82 @@ public class SiteApi {
     public static final String LOCAL = "local_file";
     public static final String PUSH = "push_agent";
 
-    public static String call(@NonNull Site site, @NonNull ArrayMap<String, String> params) throws IOException {
-        if (!site.getExt().isEmpty()) params.put("extend", site.getExt());
-        Call call = site.getExt().length() <= 1000 ? OkHttp.newCall(site.getApi(), site.getHeader(), params) : OkHttp.newCall(site.getApi(), site.getHeader(), OkHttp.toBody(params));
-        try (Response response = call.execute()) {
-            return response.body().string();
+    private static final ThreadLocal<Integer> TRACK_DEPTH = ThreadLocal.withInitial(() -> 0);
+
+    private interface ThrowingSupplier<T> {
+        T get() throws Exception;
+    }
+
+    private interface IoSupplier<T> {
+        T get() throws IOException;
+    }
+
+    private static <T> T track(String siteKey, String action, String target, ThrowingSupplier<T> body) throws Exception {
+        if (TRACK_DEPTH.get() > 0) return body.get();
+        TRACK_DEPTH.set(1);
+        try {
+            return body.get();
+        } catch (Exception error) {
+            reportSiteError(siteKey, action, target, error);
+            throw error;
+        } catch (Error error) {
+            reportSiteError(siteKey, action, target, error);
+            throw error;
+        } finally {
+            TRACK_DEPTH.set(0);
         }
+    }
+
+    private static <T> T trackIo(String siteKey, String action, String target, IoSupplier<T> body) throws IOException {
+        if (TRACK_DEPTH.get() > 0) return body.get();
+        TRACK_DEPTH.set(1);
+        try {
+            return body.get();
+        } catch (IOException error) {
+            reportSiteError(siteKey, action, target, error);
+            throw error;
+        } catch (RuntimeException | Error error) {
+            reportSiteError(siteKey, action, target, error);
+            throw error;
+        } finally {
+            TRACK_DEPTH.set(0);
+        }
+    }
+
+    private static void reportSiteError(String siteKey, String action, String target, Throwable error) {
+        try {
+            Map<String, String> details = new LinkedHashMap<>();
+            details.put("site", siteKey == null ? "" : siteKey);
+            details.put("action", action == null ? "" : action);
+            if (target != null && !target.isEmpty()) details.put("target", target);
+            String message = error.getClass().getSimpleName();
+            if (error.getMessage() != null && !error.getMessage().isEmpty()) message += ": " + error.getMessage();
+            Diagnostics.record(Diagnostics.CATEGORY_SPIDER, "site.call_failed", message, error, details);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void reportHttpError(String siteKey, String action, int code, String url) {
+        try {
+            Map<String, String> details = new LinkedHashMap<>();
+            details.put("site", siteKey == null ? "" : siteKey);
+            details.put("action", action == null ? "" : action);
+            details.put("status", String.valueOf(code));
+            if (url != null) details.put("url", url);
+            Diagnostics.record(Diagnostics.CATEGORY_SPIDER, "site.http_error", "HTTP " + code + " in " + action, null, details);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static String call(@NonNull Site site, @NonNull ArrayMap<String, String> params) throws IOException {
+        return trackIo(site.getKey(), "call", site.getApi(), () -> {
+            if (!site.getExt().isEmpty()) params.put("extend", site.getExt());
+            Call call = site.getExt().length() <= 1000 ? OkHttp.newCall(site.getApi(), site.getHeader(), params) : OkHttp.newCall(site.getApi(), site.getHeader(), OkHttp.toBody(params));
+            try (Response response = call.execute()) {
+                if (!response.isSuccessful()) reportHttpError(site.getKey(), "call", response.code(), site.getApi());
+                return response.body().string();
+            }
+        });
     }
 
     private static boolean isSpider(@NonNull Site site) {
@@ -75,61 +147,68 @@ public class SiteApi {
         if (!"spider".equalsIgnoreCase(uri.getScheme()) || key == null || key.isEmpty() || ids.size() != 1 || ids.get(0).isEmpty() || uri.getQuery() != null || uri.getFragment() != null) throw new IllegalArgumentException("Invalid live danmaku source");
         String id = ids.get(0);
         SpiderDebug.log("danmaku", "key=%s,id=%s", key, id);
-        AutoCloseable subscription = BaseLoader.get().getSpider(key).danmaku(id, emit);
-        if (subscription == null) throw new IllegalStateException("danmaku must return a subscription");
-        return subscription;
+        return track(key, "danmaku", id, () -> {
+            AutoCloseable subscription = BaseLoader.get().getSpider(key).danmaku(id, emit);
+            if (subscription == null) throw new IllegalStateException("danmaku must return a subscription");
+            return subscription;
+        });
     }
 
     @NonNull
     public static Result homeContent(@NonNull Site site) throws Exception {
-        Result result;
-        if (isSpider(site)) {
-            Spider spider = site.recent().spider();
-            boolean crash = Prefers.getBoolean("crash");
-            String home = crash ? "" : spider.homeContent(true);
-            String video = crash ? "" : spider.homeVideoContent();
-            Prefers.put("crash", false);
-            SpiderDebug.log("home", home);
-            SpiderDebug.log("homeVideo", video);
-            result = Result.fromJson(home);
-            List<Vod> list = Result.fromJson(video).getList();
-            if (!list.isEmpty()) result.setList(list);
-        } else if (site.getType() == 4) {
-            ArrayMap<String, String> params = new ArrayMap<>();
-            params.put("filter", "true");
-            String homeContent = call(site.fetchExt(), params);
-            SpiderDebug.log("home", homeContent);
-            result = Result.fromJson(homeContent);
-        } else {
-            try (Response response = OkHttp.newCall(site.getApi(), site.getHeader()).execute()) {
-                String homeContent = response.body().string();
+        return track(site.getKey(), "homeContent", site.getApi(), () -> {
+            Result result;
+            if (isSpider(site)) {
+                Spider spider = site.recent().spider();
+                boolean crash = Prefers.getBoolean("crash");
+                String home = crash ? "" : spider.homeContent(true);
+                String video = crash ? "" : spider.homeVideoContent();
+                Prefers.put("crash", false);
+                SpiderDebug.log("home", home);
+                SpiderDebug.log("homeVideo", video);
+                result = Result.fromJson(home);
+                List<Vod> list = Result.fromJson(video).getList();
+                if (!list.isEmpty()) result.setList(list);
+            } else if (site.getType() == 4) {
+                ArrayMap<String, String> params = new ArrayMap<>();
+                params.put("filter", "true");
+                String homeContent = call(site.fetchExt(), params);
                 SpiderDebug.log("home", homeContent);
-                result = fetchPic(site, Result.fromType(site.getType(), homeContent));
+                result = Result.fromJson(homeContent);
+            } else {
+                try (Response response = OkHttp.newCall(site.getApi(), site.getHeader()).execute()) {
+                    if (!response.isSuccessful()) reportHttpError(site.getKey(), "homeContent", response.code(), site.getApi());
+                    String homeContent = response.body().string();
+                    SpiderDebug.log("home", homeContent);
+                    result = fetchPic(site, Result.fromType(site.getType(), homeContent));
+                }
             }
-        }
-        setTypes(site, result);
-        return result;
+            setTypes(site, result);
+            return result;
+        });
     }
 
     @NonNull
     public static Result categoryContent(@NonNull String key, @NonNull String tid, @NonNull String page, boolean filter, @NonNull HashMap<String, String> extend) throws Exception {
-        SpiderDebug.log("category", "key=%s,tid=%s,page=%s,filter=%s,extend=%s", key, tid, page, filter, extend);
-        Site site = VodConfig.get().getSite(key);
-        boolean spider = isSpider(site);
-        String categoryContent;
-        if (spider) {
-            categoryContent = site.recent().spider().categoryContent(tid, page, filter, extend);
-        } else {
-            ArrayMap<String, String> params = new ArrayMap<>();
-            if (site.getType() == 1 && !extend.isEmpty()) params.put("f", App.gson().toJson(extend));
-            if (site.getType() == 4) params.put("ext", Util.base64(App.gson().toJson(extend), Util.URL_SAFE));
-            params.put("ac", ac(site.getType()));
-            params.put("t", tid);
-            params.put("pg", page);
-            categoryContent = call(site, params);
-        }
-        SpiderDebug.log("category", categoryContent);
-        return spider ? Result.fromJson(categoryContent) : Result.fromType(site.getType(), categoryContent);
+        return track(key, "categoryContent", tid, () -> {
+            SpiderDebug.log("category", "key=%s,tid=%s,page=%s,filter=%s,extend=%s", key, tid, page, filter, extend);
+            Site site = VodConfig.get().getSite(key);
+            boolean spider = isSpider(site);
+            String categoryContent;
+            if (spider) {
+                categoryContent = site.recent().spider().categoryContent(tid, page, filter, extend);
+            } else {
+                ArrayMap<String, String> params = new ArrayMap<>();
+                if (site.getType() == 1 && !extend.isEmpty()) params.put("f", App.gson().toJson(extend));
+                if (site.getType() == 4) params.put("ext", Util.base64(App.gson().toJson(extend), Util.URL_SAFE));
+                params.put("ac", ac(site.getType()));
+                params.put("t", tid);
+                params.put("pg", page);
+                categoryContent = call(site, params);
+            }
+            SpiderDebug.log("category", categoryContent);
+            return spider ? Result.fromJson(categoryContent) : Result.fromType(site.getType(), categoryContent);
+        });
     }
 
     @NonNull
@@ -139,6 +218,10 @@ public class SiteApi {
 
     @NonNull
     public static Result detailContent(@NonNull String key, @NonNull String id, boolean builtin) throws Exception {
+        return track(key, "detailContent", id, () -> detailContentBody(key, id, builtin));
+    }
+
+    private static Result detailContentBody(String key, String id, boolean builtin) throws Exception {
         if (PUSH.equals(key) && SpiderTestSession.isPreview(id)) {
             SpiderTestSession.previewResult(id);
             return directDetail(id, id, ResUtil.getString(R.string.spider_test_title), R.string.push);
@@ -180,20 +263,24 @@ public class SiteApi {
 
     @NonNull
     public static Result playerContent(@NonNull String key, @NonNull String flag, @NonNull String id, boolean builtin, int qualityPosition) throws Exception {
-        SpiderDebug.log("player", "key=%s,flag=%s,id=%s", key, flag, id);
-        Source.get().stop();
-        Result result = loadPlayerContent(key, flag, id, builtin);
-        if (qualityPosition >= 0 && !result.getUrl().getValues().isEmpty()) result.getUrl().set(qualityPosition);
-        return resolvePlayerContent(key, id, result);
+        return track(key, "playerContent", id, () -> {
+            SpiderDebug.log("player", "key=%s,flag=%s,id=%s", key, flag, id);
+            Source.get().stop();
+            Result result = loadPlayerContent(key, flag, id, builtin);
+            if (qualityPosition >= 0 && !result.getUrl().getValues().isEmpty()) result.getUrl().set(qualityPosition);
+            return resolvePlayerContent(key, id, result);
+        });
     }
 
     @NonNull
     public static Result resolvePlayerContent(@NonNull String key, @NonNull String id, @NonNull Result result) throws Exception {
-        result.setUrl(Source.get().fetch(result, id));
-        String originalId = SourceUrl.original(id);
-        if (LOCAL.equals(key) && !originalId.equals(result.getUrl().v()) && result.getSubs().isEmpty()) result.setSubs(LocalSubtitleScanner.scan(result.getUrl().v()));
-        SpiderDebug.log("player", result.toString());
-        return result;
+        return track(key, "resolvePlayerContent", id, () -> {
+            result.setUrl(Source.get().fetch(result, id));
+            String originalId = SourceUrl.original(id);
+            if (LOCAL.equals(key) && !originalId.equals(result.getUrl().v()) && result.getSubs().isEmpty()) result.setSubs(LocalSubtitleScanner.scan(result.getUrl().v()));
+            SpiderDebug.log("player", result.toString());
+            return result;
+        });
     }
 
     @NonNull
@@ -203,14 +290,16 @@ public class SiteApi {
 
     @NonNull
     public static Result preloadContent(@NonNull String key, @NonNull String flag, @NonNull String id, boolean builtin) throws Exception {
-        SpiderDebug.log("preload", "key=%s,flag=%s,id=%s", key, flag, id);
-        return loadPlayerContent(key, flag, id, builtin);
+        return track(key, "preloadContent", id, () -> {
+            SpiderDebug.log("preload", "key=%s,flag=%s,id=%s", key, flag, id);
+            return loadPlayerContent(key, flag, id, builtin);
+        });
     }
 
     /** Loads a download candidate without changing the recent site or using an extractor. */
     @NonNull
     public static Result downloadContent(@NonNull String key, @NonNull String flag, @NonNull String id, boolean builtin, @Nullable Site site) throws Exception {
-        return loadPlayerContent(key, flag, id, builtin, site == null ? new Site() : site, false);
+        return track(key, "downloadContent", id, () -> loadPlayerContent(key, flag, id, builtin, site == null ? new Site() : site, false));
     }
 
     @NonNull
@@ -312,6 +401,10 @@ public class SiteApi {
 
     @NonNull
     public static Result searchContent(@NonNull Site site, @NonNull String keyword, boolean quick, @NonNull String page) throws Exception {
+        return track(site.getKey(), "searchContent", keyword, () -> searchContentBody(site, keyword, quick, page));
+    }
+
+    private static Result searchContentBody(Site site, String keyword, boolean quick, String page) throws Exception {
         keyword = Trans.convert(keyword, site.getLang());
         SpiderDebug.log("search", "site=%s,keyword=%s,quick=%s,page=%s", site.getName(), keyword, quick, page);
         boolean hasPage = !page.equals("1");
@@ -335,27 +428,34 @@ public class SiteApi {
 
     @NonNull
     public static Result action(@NonNull String key, @NonNull String action) throws Exception {
-        Site site = VodConfig.get().getSite(key);
-        SpiderDebug.log("action", "key=%s,action=%s", key, action);
-        if (site.getType() == 3) return Result.fromJson(site.recent().spider().action(action));
-        if (site.getType() == 4) return Result.fromJson(OkHttp.string(action));
-        return Result.empty();
+        return track(key, "action", action, () -> {
+            Site site = VodConfig.get().getSite(key);
+            SpiderDebug.log("action", "key=%s,action=%s", key, action);
+            if (site.getType() == 3) return Result.fromJson(site.recent().spider().action(action));
+            if (site.getType() == 4) {
+                return trackIo(key, "action", action, () -> Result.fromJson(OkHttp.string(action)));
+            }
+            return Result.empty();
+        });
     }
 
     @NonNull
     public static Result fetchPic(@NonNull Site site, @NonNull Result result) throws Exception {
-        if (site.getType() > 2 || result.getList().isEmpty() || !result.getVod().getPic().isEmpty()) return result;
-        ArrayList<String> ids = new ArrayList<>();
-        boolean empty = site.getCategories().isEmpty();
-        for (Vod item : result.getList()) if (empty || site.getCategories().contains(item.getTypeName())) ids.add(item.getId());
-        if (ids.isEmpty()) return result.clear();
-        ArrayMap<String, String> params = new ArrayMap<>();
-        params.put("ac", ac(site.getType()));
-        params.put("ids", TextUtils.join(",", ids));
-        try (Response response = OkHttp.newCall(site.getApi(), site.getHeader(), params).execute()) {
-            result.setList(Result.fromType(site.getType(), response.body().string()).getList());
-            return result;
-        }
+        return track(site.getKey(), "fetchPic", site.getApi(), () -> {
+            if (site.getType() > 2 || result.getList().isEmpty() || !result.getVod().getPic().isEmpty()) return result;
+            ArrayList<String> ids = new ArrayList<>();
+            boolean empty = site.getCategories().isEmpty();
+            for (Vod item : result.getList()) if (empty || site.getCategories().contains(item.getTypeName())) ids.add(item.getId());
+            if (ids.isEmpty()) return result.clear();
+            ArrayMap<String, String> params = new ArrayMap<>();
+            params.put("ac", ac(site.getType()));
+            params.put("ids", TextUtils.join(",", ids));
+            try (Response response = OkHttp.newCall(site.getApi(), site.getHeader(), params).execute()) {
+                if (!response.isSuccessful()) reportHttpError(site.getKey(), "fetchPic", response.code(), site.getApi());
+                result.setList(Result.fromType(site.getType(), response.body().string()).getList());
+                return result;
+            }
+        });
     }
 
     private static void setTypes(@NonNull Site site, @NonNull Result result) {

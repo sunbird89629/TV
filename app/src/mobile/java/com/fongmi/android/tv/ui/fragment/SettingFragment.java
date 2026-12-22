@@ -28,6 +28,7 @@ import com.fongmi.android.tv.impl.LiveListener;
 import com.fongmi.android.tv.impl.SiteListener;
 import com.fongmi.android.tv.setting.PlayerSetting;
 import com.fongmi.android.tv.setting.Setting;
+import com.fongmi.android.tv.ui.activity.ErrorLogActivity;
 import com.fongmi.android.tv.ui.activity.HomeActivity;
 import com.fongmi.android.tv.ui.base.BaseFragment;
 import com.fongmi.android.tv.ui.dialog.ConfigDialog;
@@ -41,6 +42,7 @@ import com.fongmi.android.tv.utils.FileUtil;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.PermissionUtil;
 import com.fongmi.android.tv.utils.ResUtil;
+import com.fongmi.diagnostics.Diagnostics;
 import com.github.catvod.bean.Doh;
 import com.github.catvod.net.OkHttp;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -95,6 +97,22 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         mBinding.versionText.setText(BuildConfig.VERSION_NAME);
         setOtherText();
         setCacheText();
+        setErrorLogText();
+    }
+
+    private void setErrorLogText() {
+        if (mBinding == null) return;
+        if (!Diagnostics.isMasterEnabled()) {
+            mBinding.errorLogText.setText(R.string.error_log_summary_disabled);
+        } else {
+            mBinding.errorLogText.setText(getString(R.string.error_log_summary_count, Diagnostics.stats().count()));
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        setErrorLogText();
     }
 
     private void setOtherText() {
@@ -127,6 +145,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
         mBinding.danmaku.setOnClickListener(this::onDanmaku);
         mBinding.restore.setOnClickListener(this::onRestore);
         mBinding.version.setOnClickListener(this::onVersion);
+        mBinding.errorLog.setOnClickListener(view -> ErrorLogActivity.start(requireActivity()));
         mBinding.vod.setOnLongClickListener(this::onVodEdit);
         mBinding.vodHome.setOnClickListener(this::onVodHome);
         mBinding.live.setOnLongClickListener(this::onLiveEdit);
@@ -369,6 +388,7 @@ public class SettingFragment extends BaseFragment implements ConfigListener, Sit
     public void onHiddenChanged(boolean hidden) {
         if (hidden) return;
         setCacheText();
+        setErrorLogText();
     }
 
     @Override

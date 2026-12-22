@@ -637,4 +637,42 @@
 
     <string name="native_play">Native play</string>
     <string name="native_play_empty">No stream captured yet, play it in WebView first</string>
+
+    <!-- Error logs -->
+    <string name="setting_error_log">Error logs</string>
+    <string name="error_log_master">Collect error logs</string>
+    <string name="error_log_master_desc">Saved only on this device; nothing is uploaded automatically</string>
+    <string name="error_log_categories">Collect categories</string>
+    <string name="error_log_category_crash">Crashes &amp; ANR</string>
+    <string name="error_log_category_player">Player errors</string>
+    <string name="error_log_category_offline">Offline download &amp; follow errors</string>
+    <string name="error_log_category_spider">Crawler, config &amp; API errors</string>
+    <string name="error_log_stats">Records: %1$d · %2$s</string>
+    <string name="error_log_anr_note">ANR details are collected when the app starts again on Android 11 and above.</string>
+    <string name="error_log_export">Export / share logs</string>
+    <string name="error_log_clear">Clear logs</string>
+    <string name="error_log_clear_title">Clear error logs?</string>
+    <string name="error_log_clear_message">All stored error logs will be deleted from this device.</string>
+    <string name="error_log_clear_positive">Clear</string>
+    <string name="error_log_cancel">Cancel</string>
+    <string name="error_log_close">Close</string>
+    <string name="error_log_empty">No error logs yet</string>
+    <string name="error_log_no_logs">No error logs to export</string>
+    <string name="error_log_export_failed">Unable to export error logs</string>
+    <string name="error_log_export_chooser">Share error logs</string>
+    <string name="error_log_recent">Recent records</string>
+    <string name="error_log_row_title">%1$s · %2$s · %3$s</string>
+    <string name="error_log_summary_count">%1$d records</string>
+    <string name="error_log_summary_disabled">Off</string>
+
+    <string name="error_log_detail_title">Error details</string>
+    <string name="error_log_detail_info">Runtime info</string>
+    <string name="error_log_detail_fields">Context fields</string>
+    <string name="error_log_detail_stack">Stack trace</string>
+    <string name="error_log_detail_thread">Thread</string>
+    <string name="error_log_detail_app">App</string>
+    <string name="error_log_detail_device">Device</string>
+    <string name="error_log_detail_process">Process</string>
+    <string name="error_log_detail_empty">(empty)</string>
+    <string name="error_log_detail_missing">This record no longer exists.</string>
 </resources>

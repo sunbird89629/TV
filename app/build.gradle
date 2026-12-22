@@ -103,6 +103,7 @@ AbiApkPackaging.configure(project, SingleArtifact.APK.INSTANCE)
 dependencies {
     implementation fileTree(dir: "libs", include: ["*.aar"])
     implementation project(':catvod')
+    implementation project(':diagnostics')
     implementation libs.appcompat
     implementation libs.lifecycle.service
     implementation libs.media

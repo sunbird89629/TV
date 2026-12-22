@@ -23,6 +23,8 @@ import androidx.media3.exoplayer.offline.DownloadRequest;
 import androidx.media3.exoplayer.offline.DownloadService;
 import androidx.media3.exoplayer.scheduler.Requirements;
 
+import com.fongmi.diagnostics.Diagnostics;
+
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -31,6 +33,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -112,7 +115,7 @@ public final class OfflineDownloads {
             public void onDownloadChanged(DownloadManager downloadManager, Download download, @Nullable Exception finalException) {
                 onChanged(download);
                 if (download.state == Download.STATE_FAILED && finalException != null) {
-                    recordTransferFailure(download.request.id, finalException);
+                    recordTransferFailure(download, finalException);
                 }
             }
 
@@ -155,8 +158,12 @@ public final class OfflineDownloads {
             MAIN.post(() -> enqueue(id, title, uri, mimeType, headers, safeCallback));
             return;
         }
+        Consumer<Exception> report = error -> {
+            if (error != null) reportPrepareFailure(id, title, error);
+            safeCallback.accept(error);
+        };
         if (id == null || id.trim().isEmpty()) {
-            safeCallback.accept(new IllegalArgumentException("Missing download id"));
+            report.accept(new IllegalArgumentException("Missing download id"));
             return;
         }
         pendingStore.clearRemoved(id);
@@ -179,7 +186,7 @@ public final class OfflineDownloads {
                 public void onPrepared(DownloadHelper prepared, boolean tracksInfoAvailable) {
                     if (!Token.consume(id, token)) {
                         prepared.release();
-                        safeCallback.accept(new IOException("Download request was superseded"));
+                        report.accept(new IOException("Download request was superseded"));
                         return;
                     }
                     try {
@@ -187,9 +194,9 @@ public final class OfflineDownloads {
                         DownloadRequest built = prepared.getDownloadRequest(id, data);
                         DownloadRequest request = OfflineMedia.buildRequest(id, uri, resolvedMime, built, data);
                         OfflineMedia.validateRequest(request, resolvedMime);
-                        enqueuePrepared(request, safeCallback);
+                        enqueuePrepared(request, report);
                     } catch (Exception e) {
-                        safeCallback.accept(asException(e));
+                        report.accept(asException(e));
                     } finally {
                         prepared.release();
                     }
@@ -199,15 +206,15 @@ public final class OfflineDownloads {
                 public void onPrepareError(DownloadHelper failed, IOException e) {
                     if (!Token.consume(id, token)) {
                         failed.release();
-                        safeCallback.accept(new IOException("Download request was superseded"));
+                        report.accept(new IOException("Download request was superseded"));
                         return;
                     }
                     failed.release();
-                    safeCallback.accept(e);
+                    report.accept(e);
                 }
             });
         } catch (Exception e) {
-            safeCallback.accept(asException(e));
+            report.accept(asException(e));
         }
     }
 
@@ -233,12 +240,15 @@ public final class OfflineDownloads {
     void enqueueSeries(String id, String title, Uri uri, @Nullable String mimeType, Map<String, String> headers,
                        Consumer<Exception> callback, long removalEpoch, BooleanSupplier cancelled) {
         Consumer<Exception> safeCallback = callback == null ? ignored -> { } : callback;
-        Consumer<Exception> report = once(safeCallback);
         BooleanSupplier stop = cancelled == null ? () -> false : cancelled;
         if (!isMainThread()) {
-            MAIN.post(() -> enqueueSeries(id, title, uri, mimeType, headers, report, removalEpoch, stop));
+            MAIN.post(() -> enqueueSeries(id, title, uri, mimeType, headers, safeCallback, removalEpoch, stop));
             return;
         }
+        Consumer<Exception> report = once(error -> {
+            if (error != null) reportPrepareFailure(id, title, error);
+            safeCallback.accept(error);
+        });
         if (id == null || id.trim().isEmpty()) {
             report.accept(new IllegalArgumentException("Missing download id"));
             return;
@@ -809,14 +819,54 @@ public final class OfflineDownloads {
         clearPending(download);
     }
 
-    private void recordTransferFailure(String id, Exception failure) {
+    private void recordTransferFailure(Download download, Exception failure) {
+        String id = download.request.id;
         OfflineSeriesStore.Reason reason = OfflineSeriesStore.Reason.TRANSFER_FAILED;
+        int httpCode = 0;
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
             if (!(cause instanceof HttpDataSource.InvalidResponseCodeException response)) continue;
             reason = OfflineSeriesStore.Reason.fromHttpCode(response.responseCode);
+            httpCode = response.responseCode;
             break;
         }
         new OfflineSeriesStore(context).recordTransferFailure(id, reason);
+        try {
+            Map<String, String> details = new LinkedHashMap<>();
+            details.put("id", id);
+            details.put("title", title(download.request));
+            details.put("state", String.valueOf(download.state));
+            details.put("reason", reason.name());
+            if (httpCode != 0) details.put("httpCode", String.valueOf(httpCode));
+            String message = failure.getClass().getSimpleName();
+            if (failure.getMessage() != null && !failure.getMessage().isEmpty()) {
+                message += ": " + failure.getMessage();
+            }
+            Diagnostics.record(Diagnostics.CATEGORY_OFFLINE, "offline.download.failed", message, failure, details);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void reportPrepareFailure(String id, String title, Exception error) {
+        if (error == null) return;
+        String text = error.getMessage() == null ? "" : error.getMessage();
+        if (text.contains("superseded")
+                || text.contains("cancelled")
+                || text.contains("canceled")
+                || error instanceof java.util.concurrent.CancellationException
+                || error instanceof InterruptedException) {
+            return;
+        }
+        try {
+            Map<String, String> details = new LinkedHashMap<>();
+            details.put("id", id == null ? "" : id);
+            if (title != null) details.put("title", title);
+            String message = error.getClass().getSimpleName();
+            if (error.getMessage() != null && !error.getMessage().isEmpty()) {
+                message += ": " + error.getMessage();
+            }
+            Diagnostics.record(Diagnostics.CATEGORY_OFFLINE, "offline.download.prepare_failed", message, error, details);
+        } catch (Throwable ignored) {
+        }
     }
 
     private void clearPending(Download download) {

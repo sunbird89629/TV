@@ -609,4 +609,42 @@
     <string name="dialog_min_choices">請選擇至少 %1$d 個選項</string>
     <string name="dialog_max_choices">請選擇最多 %1$d 個選項</string>
 
+
+    <!-- Error logs -->
+    <string name="setting_error_log">異常日誌</string>
+    <string name="error_log_master">收集異常日誌</string>
+    <string name="error_log_master_desc">僅儲存在本裝置，不會自動上傳</string>
+    <string name="error_log_categories">收集類型</string>
+    <string name="error_log_category_crash">崩潰與 ANR</string>
+    <string name="error_log_category_player">播放器錯誤</string>
+    <string name="error_log_category_offline">離線下載與追劇錯誤</string>
+    <string name="error_log_category_spider">爬蟲、設定與介面錯誤</string>
+    <string name="error_log_stats">記錄：%1$d 筆 · %2$s</string>
+    <string name="error_log_anr_note">Android 11 以上會在應用程式下次啟動時收集 ANR 資訊。</string>
+    <string name="error_log_export">匯出/分享日誌</string>
+    <string name="error_log_clear">清除日誌</string>
+    <string name="error_log_clear_title">清除異常日誌？</string>
+    <string name="error_log_clear_message">本裝置上儲存的所有異常日誌都會被刪除。</string>
+    <string name="error_log_clear_positive">清除</string>
+    <string name="error_log_cancel">取消</string>
+    <string name="error_log_close">關閉</string>
+    <string name="error_log_empty">尚無異常日誌</string>
+    <string name="error_log_no_logs">尚無可匯出的日誌</string>
+    <string name="error_log_export_failed">匯出日誌失敗</string>
+    <string name="error_log_export_chooser">分享異常日誌</string>
+    <string name="error_log_recent">最近記錄</string>
+    <string name="error_log_row_title">%1$s · %2$s · %3$s</string>
+    <string name="error_log_summary_count">%1$d 筆</string>
+    <string name="error_log_summary_disabled">已關閉</string>
+
+    <string name="error_log_detail_title">錯誤詳情</string>
+    <string name="error_log_detail_info">執行資訊</string>
+    <string name="error_log_detail_fields">上下文字段</string>
+    <string name="error_log_detail_stack">堆疊</string>
+    <string name="error_log_detail_thread">執行緒</string>
+    <string name="error_log_detail_app">應用程式</string>
+    <string name="error_log_detail_device">裝置</string>
+    <string name="error_log_detail_process">處理程序</string>
+    <string name="error_log_detail_empty">（空）</string>
+    <string name="error_log_detail_missing">記錄已不存在</string>
 </resources>

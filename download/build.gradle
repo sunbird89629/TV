@@ -21,6 +21,7 @@ android {
 }
 
 dependencies {
+    implementation project(':diagnostics')
     implementation libs.annotation
     implementation libs.appcompat
     implementation libs.lifecycle.service

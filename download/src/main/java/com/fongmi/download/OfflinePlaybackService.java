@@ -14,6 +14,7 @@ import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
+import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.offline.Download;
@@ -27,11 +28,14 @@ import androidx.media3.session.SessionError;
 import androidx.media3.session.SessionResult;
 import androidx.media3.session.SessionCommands;
 
+import com.fongmi.diagnostics.Diagnostics;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -122,6 +126,12 @@ public final class OfflinePlaybackService extends MediaSessionService {
         // Lock screen "previous" should move to the previous episode like the in-app control,
         // instead of restarting the current episode when it has played for more than 3 seconds.
         player.setMaxSeekToPreviousPositionMs(Long.MAX_VALUE);
+        player.addListener(new Player.Listener() {
+            @Override
+            public void onPlayerError(@NonNull PlaybackException error) {
+                reportPlayerError(error);
+            }
+        });
         session = new MediaSession.Builder(this, player)
                 .setId("offline-playback")
                 .setSessionActivity(openPlayerIntent())
@@ -201,22 +211,29 @@ public final class OfflinePlaybackService extends MediaSessionService {
 
     private void loadRecord(int generation, String id, long positionMs, boolean autoplay, float speed) {
         Download record = null;
+        Throwable loadError = null;
         try {
             record = downloads.manager().getDownloadIndex().getDownload(id);
-        } catch (Exception ignored) {
-            // Treated as a missing record below.
+        } catch (Exception error) {
+            // Treated as a missing record below, but keep the failure for diagnostics.
+            loadError = error;
         }
         Download loaded = record;
+        Throwable error = loadError;
         main.post(() -> {
             if (released || generation != loadGeneration) return;
-            if (loaded == null || loaded.state != Download.STATE_COMPLETED) {
-                sendError();
+            if (loaded == null) {
+                sendError(id, error != null ? "record_lookup_failed" : "record_missing", error);
+                return;
+            }
+            if (loaded.state != Download.STATE_COMPLETED) {
+                sendError(id, "record_not_completed", null);
                 return;
             }
             try {
                 applyRecord(loaded, positionMs, autoplay, speed);
-            } catch (RuntimeException error) {
-                sendError();
+            } catch (RuntimeException failure) {
+                sendError(id, "apply_failed", failure);
             }
         });
     }
@@ -224,7 +241,7 @@ public final class OfflinePlaybackService extends MediaSessionService {
     private void applyRecord(Download record, long positionMs, boolean autoplay, float speed) {
         OfflinePlayerQueue.Queue queue = OfflinePlayerQueue.load(downloads, seriesStore, record);
         if (queue == null) {
-            sendError();
+            sendError(record.request.id, "queue_unavailable", null);
             return;
         }
         int requestedEntry = queue.indexOf(record.request.id);
@@ -245,7 +262,7 @@ public final class OfflinePlaybackService extends MediaSessionService {
             if (entryIndex == requestedEntry) startIndex = sources.size() - 1;
         }
         if (sources.isEmpty() || startIndex < 0) {
-            sendError();
+            sendError(record.request.id, "playlist_unavailable", null);
             return;
         }
         player.setMediaSources(sources, startIndex, Math.max(0L, positionMs));
@@ -254,9 +271,38 @@ public final class OfflinePlaybackService extends MediaSessionService {
         player.prepare();
     }
 
-    private void sendError() {
+    private void sendError(String id, String reason, @Nullable Throwable error) {
+        try {
+            Map<String, String> details = new LinkedHashMap<>();
+            details.put("id", id == null ? "" : id);
+            details.put("reason", reason == null ? "" : reason);
+            Diagnostics.record(Diagnostics.CATEGORY_PLAYER, "offline.playback.load_failed",
+                    "Offline playback load failed: " + reason, error, details);
+        } catch (Throwable ignored) {
+        }
         if (session == null) return;
         session.sendError(new SessionError(SessionError.ERROR_UNKNOWN, "Cannot play offline download"));
+    }
+
+    private void reportPlayerError(PlaybackException error) {
+        try {
+            String mediaId = "";
+            long position = 0L;
+            if (player != null) {
+                MediaItem current = player.getCurrentMediaItem();
+                if (current != null && current.mediaId != null) mediaId = current.mediaId;
+                position = Math.max(0L, player.getCurrentPosition());
+            }
+            Map<String, String> details = new LinkedHashMap<>();
+            details.put("mediaId", mediaId);
+            details.put("positionMs", String.valueOf(position));
+            details.put("errorCodeName", String.valueOf(error.getErrorCodeName()));
+            details.put("errorCode", String.valueOf(error.errorCode));
+            String message = error.getErrorCodeName();
+            if (error.getMessage() != null && !error.getMessage().isEmpty()) message += ": " + error.getMessage();
+            Diagnostics.record(Diagnostics.CATEGORY_PLAYER, "player.error", message, error, details);
+        } catch (Throwable ignored) {
+        }
     }
 
     private static float normalizeSpeed(float speed) {

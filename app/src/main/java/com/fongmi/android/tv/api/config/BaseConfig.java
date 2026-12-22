@@ -11,6 +11,7 @@ import com.fongmi.android.tv.server.Server;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.UrlUtil;
 import com.github.catvod.bean.Header;
+import com.fongmi.diagnostics.Diagnostics;
 import com.github.catvod.bean.Proxy;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.Json;
@@ -21,7 +22,9 @@ import com.google.gson.JsonObject;
 
 import java.io.InterruptedIOException;
 import java.net.SocketTimeoutException;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -58,6 +61,7 @@ abstract class BaseConfig {
             load(config);
         } catch (Throwable e) {
             e.printStackTrace();
+            reportLoadFailure(e, config);
         }
     }
 
@@ -117,12 +121,25 @@ abstract class BaseConfig {
         } catch (Throwable e) {
             if (isCanceled(e)) return;
             e.printStackTrace();
+            reportLoadFailure(e, config);
             if (taskId.get() != id) return;
             App.post(() -> {
                 if (taskId.get() == id) callback.error(TextUtils.isEmpty(config.getUrl()) ? "" : Notify.getError(R.string.error_config_get, e));
             });
         }
         if (taskId.get() == id) postEvent();
+    }
+
+    private void reportLoadFailure(Throwable error, Config failed) {
+        try {
+            Map<String, String> details = new LinkedHashMap<>();
+            details.put("configType", String.valueOf(getTag()));
+            if (failed != null) details.put("url", failed.getUrl() == null ? "" : failed.getUrl());
+            String message = error.getClass().getSimpleName();
+            if (error.getMessage() != null && !error.getMessage().isEmpty()) message += ": " + error.getMessage();
+            Diagnostics.record(Diagnostics.CATEGORY_SPIDER, "config.load_failed", message, error, details);
+        } catch (Throwable ignored) {
+        }
     }
 
     private void completeLoad(int id, Config config, Callback callback) {

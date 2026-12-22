@@ -44,11 +44,14 @@ import androidx.media3.session.SessionError;
 import androidx.media3.session.SessionToken;
 import androidx.media3.ui.PlayerView;
 
+import com.fongmi.diagnostics.Diagnostics;
 import com.google.android.material.color.MaterialColors;
 import com.google.common.util.concurrent.ListenableFuture;
 
 import java.io.IOException;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -373,6 +376,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
             if (downloads == null) downloads = OfflineDownloads.get(this);
             if (seriesStore == null) seriesStore = new OfflineSeriesStore(this);
         } catch (RuntimeException error) {
+            reportSessionFailure("init_failed", error);
             showError();
             return;
         }
@@ -390,15 +394,22 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         handler.removeCallbacks(hideControlsRunnable);
         reader.execute(() -> {
             Download ready = null;
+            Throwable lookupError = null;
             try {
                 ready = activeDownloads.manager().getDownloadIndex().getDownload(id);
-            } catch (IOException | RuntimeException ignored) {
+            } catch (IOException | RuntimeException error) {
                 // The same error applies when the index or record is unavailable.
+                lookupError = error;
             }
             Download record = ready;
+            Throwable error = lookupError;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed() || generation != loadGeneration) return;
                 if (record == null || record.state != Download.STATE_COMPLETED) {
+                    String reason = record == null
+                            ? (error != null ? "record_lookup_failed" : "record_missing")
+                            : "record_not_completed";
+                    reportLoadFailure(id, reason, error);
                     showError();
                 } else {
                     onRecordLoaded(record, startPosition, autoPlay);
@@ -411,6 +422,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         currentId = record.request.id;
         queue = OfflinePlayerQueue.load(downloads, seriesStore, record);
         if (queue == null) {
+            reportLoadFailure(record.request.id, "queue_unavailable", null);
             showError();
             return;
         }
@@ -446,6 +458,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
                     @Override
                     public void onError(@NonNull MediaController controller, @NonNull SessionError error) {
                         if (controller != player) return;
+                        reportSessionError(error);
                         showError();
                     }
                 })
@@ -458,7 +471,10 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
             try {
                 connected = future.get();
             } catch (Exception error) {
-                if (!isFinishing() && !isDestroyed()) showError();
+                if (!isFinishing() && !isDestroyed()) {
+                    reportSessionFailure("controller_connect_failed", error);
+                    showError();
+                }
                 return;
             }
             if (isFinishing() || isDestroyed()) {
@@ -485,6 +501,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         if (currentId == null) {
             MediaItem item = connected.getCurrentMediaItem();
             if (item == null || item.mediaId == null || item.mediaId.isEmpty()) {
+                reportSessionFailure("no_current_item", null);
                 showError();
                 return;
             }
@@ -973,6 +990,40 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     @Override
     public void onSkipEnd() {
         seekFeedback.hideNow();
+    }
+
+    private void reportLoadFailure(String id, String reason, @Nullable Throwable error) {
+        try {
+            Map<String, String> details = new LinkedHashMap<>();
+            details.put("id", id == null ? "" : id);
+            details.put("reason", reason == null ? "" : reason);
+            Diagnostics.record(Diagnostics.CATEGORY_PLAYER, "offline.playback.load_failed",
+                    "Offline playback load failed: " + reason, error, details);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void reportSessionFailure(String reason, @Nullable Throwable error) {
+        try {
+            Map<String, String> details = new LinkedHashMap<>();
+            if (currentId != null) details.put("id", currentId);
+            details.put("reason", reason == null ? "" : reason);
+            Diagnostics.record(Diagnostics.CATEGORY_PLAYER, "offline.playback.session_failed",
+                    "Offline playback session failed: " + reason, error, details);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void reportSessionError(SessionError error) {
+        try {
+            Map<String, String> details = new LinkedHashMap<>();
+            if (currentId != null) details.put("id", currentId);
+            details.put("reason", "session_error");
+            details.put("error", String.valueOf(error));
+            Diagnostics.record(Diagnostics.CATEGORY_PLAYER, "offline.playback.session_failed",
+                    "Offline playback session error", null, details);
+        } catch (Throwable ignored) {
+        }
     }
 
     private void showError() {
