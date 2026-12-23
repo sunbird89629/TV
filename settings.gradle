@@ -28,4 +28,5 @@ include ':diagnostics'
 include ':nodejs'
 include ':quickjs'
 include ':thunder'
+include ':updater'
 rootProject.name = "TV"

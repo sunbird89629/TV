@@ -11,29 +11,23 @@ import androidx.lifecycle.Lifecycle;
 import com.fongmi.android.tv.service.UpdateService;
 import com.fongmi.android.tv.setting.Setting;
 import com.fongmi.android.tv.ui.dialog.UpdateDialog;
-import com.fongmi.android.tv.utils.ApkCache;
 import com.fongmi.android.tv.utils.FileUtil;
-import com.fongmi.android.tv.utils.Github;
 import com.fongmi.android.tv.utils.Notify;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.android.tv.utils.RuntimeInstaller;
-import com.fongmi.android.tv.utils.UpdatePackage;
-import com.github.catvod.net.Download;
-import com.github.catvod.net.OkHttp;
-import com.github.catvod.utils.PackageAbi;
+import com.fongmi.updater.HostInfo;
+import com.fongmi.updater.UpdateChecker;
+import com.fongmi.updater.UpdatePackage;
 import com.github.catvod.utils.Path;
 import com.github.catvod.utils.Prefers;
 import com.github.catvod.utils.RuntimeModule;
 import com.github.catvod.utils.Task;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.Closeable;
 import java.io.File;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
-import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.List;
@@ -62,6 +56,10 @@ public class Updater {
 
     public static Updater get() {
         return Loader.INSTANCE;
+    }
+
+    public static HostInfo hostInfo() {
+        return new HostInfo(BuildConfig.APPLICATION_ID, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE, BuildConfig.FLAVOR);
     }
 
     public void start(FragmentActivity activity, boolean force) {
@@ -136,28 +134,16 @@ public class Updater {
 
     private void checkRelease() {
         try {
-            String abi = PackageAbi.get().replace('-', '_');
-            String filename = BuildConfig.FLAVOR + "-" + abi + ".apk";
-            JSONObject release = Github.getUpdate(new JSONArray(OkHttp.string(Github.getReleases())), BuildConfig.VERSION_NAME, filename);
-            if (release == null) {
+            UpdateChecker.Result result = UpdateChecker.check(App.get(), hostInfo());
+            if (result == null) {
                 App.post(() -> checking = false);
                 return;
             }
-            prepareRelease(release, filename);
+            App.post(() -> onReleaseChecked(result.update(), result.notes(), result.cached()));
         } catch (Exception e) {
             e.printStackTrace();
             App.post(() -> checking = false);
         }
-    }
-
-    private void prepareRelease(JSONObject release, String filename) throws IOException {
-        String tag = release.optString("tag_name");
-        String name = tag.startsWith("v") ? tag.substring(1) : tag;
-        String desc = Github.getNotes(release.optString("body"), BuildConfig.FLAVOR);
-        JSONObject asset = Github.getAsset(release, filename);
-        UpdatePackage update = new UpdatePackage(name, asset.optString("browser_download_url"), asset.optLong("size"), asset.isNull("digest") ? "" : asset.optString("digest"));
-        File cached = verifyCachedApk(update);
-        App.post(() -> onReleaseChecked(update, desc, cached));
     }
 
     private void onReleaseChecked(UpdatePackage update, String desc, File cached) {
@@ -166,20 +152,6 @@ public class Updater {
         this.desc = desc;
         ready = cached;
         show(activity.get());
-    }
-
-    private File verifyCachedApk(UpdatePackage update) throws IOException {
-        File file = update.file(ApkCache.app());
-        try (Closeable retained = Download.retain(file)) {
-            if (!file.isFile()) return null;
-            try {
-                update.verifyApk(App.get(), file);
-                return file;
-            } catch (IOException e) {
-                Files.deleteIfExists(file.toPath());
-                return null;
-            }
-        }
     }
 
     private void show(FragmentActivity activity) {

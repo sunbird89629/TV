@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.offline.Downloader;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.BuildConfig;
 import com.fongmi.android.tv.R;
+import com.fongmi.updater.UpdatePackage;
 import com.github.catvod.net.Download;
 import com.github.catvod.net.OkHttp;
 import com.github.catvod.utils.PackageAbi;

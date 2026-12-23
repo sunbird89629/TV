@@ -75,3 +75,8 @@ Desktop.ini
 !diagnostics/src/test/java/
 !diagnostics/src/test/java/com/fongmi/diagnostics/
 !diagnostics/src/test/java/com/fongmi/diagnostics/*
+# Unit tests for the updater module are tracked explicitly as well.
+!updater/src/test/
+!updater/src/test/java/
+!updater/src/test/java/com/fongmi/updater/
+!updater/src/test/java/com/fongmi/updater/*

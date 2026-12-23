@@ -15,50 +15,42 @@ import java.util.regex.Pattern;
 public final class ApkCache {
 
     static final String MODULE_DIRECTORY = "downloads/modules";
-    static final Pattern APP = Pattern.compile("update-[0-9a-f]{64}\\.apk");
     private static final Pattern MODULE = Pattern.compile("[0-9]+-runtime-(python|nodejs|quickjs|thunder|mpv|bdj)-(arm64_v8a|armeabi_v7a)\\.apk");
     private static final long MAX_AGE = TimeUnit.DAYS.toMillis(7);
 
-    public static File app() throws IOException {
-        return directory(Path.cache(), "app");
-    }
-
     public static File modules() throws IOException {
-        File directory = directory(Path.cache(), "modules");
+        File directory = directory(Path.cache());
         if (!RuntimeInstaller.hasPendingInstallation()) clearModules(directory, null, System.currentTimeMillis() - MAX_AGE);
         return directory;
     }
 
-    static synchronized File directory(File cache, String name) throws IOException {
-        boolean app = name.equals("app");
-        File directory = new File(cache, app ? "downloads/app" : MODULE_DIRECTORY);
-        File legacy = new File(cache, app ? "updates" : "runtimes");
-        Pattern pattern = app ? APP : MODULE;
+    private static synchronized File directory(File cache) throws IOException {
+        File directory = new File(cache, MODULE_DIRECTORY);
+        File legacy = new File(cache, "runtimes");
         try (Closeable retained = Download.retain(directory, legacy)) {
             Files.createDirectories(directory.toPath());
-            migratePackages(legacy, directory, pattern);
-            migrateDownloads(legacy, directory, app);
-            clearLegacy(cache, legacy, app);
+            migratePackages(legacy, directory);
+            migrateDownloads(legacy, directory);
+            clearLegacy(legacy);
         }
         return directory;
     }
 
-    private static void migratePackages(File legacy, File directory, Pattern pattern) throws IOException {
+    private static void migratePackages(File legacy, File directory) throws IOException {
         for (File file : Path.list(legacy)) {
             File target = new File(directory, file.getName());
-            if (pattern.matcher(file.getName()).matches() && Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) && !target.exists()) Files.move(file.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE);
+            if (MODULE.matcher(file.getName()).matches() && Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) && !target.exists()) Files.move(file.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE);
         }
     }
 
-    private static void migrateDownloads(File legacy, File directory, boolean app) throws IOException {
+    private static void migrateDownloads(File legacy, File directory) throws IOException {
         File partials = new File(legacy, ".downloads");
         File target = new File(directory, ".downloads");
-        if (!app && partials.isDirectory() && !target.exists()) Files.move(partials.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE);
+        if (partials.isDirectory() && !target.exists()) Files.move(partials.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE);
         Download.clearExpired(partials);
     }
 
-    private static void clearLegacy(File cache, File legacy, boolean app) throws IOException {
-        if (app) Download.clearExpired(new File(cache, ".downloads"));
+    private static void clearLegacy(File legacy) throws IOException {
         File[] files = legacy.listFiles();
         if (files != null && files.length == 0) Files.deleteIfExists(legacy.toPath());
     }

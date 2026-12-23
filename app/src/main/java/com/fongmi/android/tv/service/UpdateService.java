@@ -19,10 +19,10 @@ import androidx.core.content.ContextCompat;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.Updater;
-import com.fongmi.android.tv.utils.ApkCache;
 import com.fongmi.android.tv.utils.FileUtil;
 import com.fongmi.android.tv.utils.Notify;
-import com.fongmi.android.tv.utils.UpdatePackage;
+import com.fongmi.updater.UpdateCache;
+import com.fongmi.updater.UpdatePackage;
 import com.github.catvod.net.Download;
 import com.github.catvod.utils.Path;
 import com.github.catvod.utils.Task;
@@ -87,7 +87,7 @@ public class UpdateService extends Service implements Download.Callback {
 
     private void prepareUpdate(Intent intent) throws IOException {
         update = new UpdatePackage(intent.getStringExtra("version"), intent.getStringExtra("url"), intent.getLongExtra("size", 0), intent.getStringExtra("digest"));
-        File directory = ApkCache.app();
+        File directory = UpdateCache.app(this);
         retained = Download.retain(directory);
         file = update.file(directory);
         if (file.isFile()) success(file);
@@ -149,7 +149,7 @@ public class UpdateService extends Service implements Download.Callback {
 
     private void verify(File file) {
         try {
-            update.verifyApk(this, file);
+            update.verifyApk(this, file, Updater.hostInfo());
             App.post(() -> complete(file));
         } catch (Exception e) {
             if (restartCachedDownload(file, e)) return;
