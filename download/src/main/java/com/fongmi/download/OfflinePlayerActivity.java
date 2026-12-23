@@ -7,16 +7,20 @@ import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
+import android.media.AudioManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.BaseAdapter;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.ListView;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -67,6 +71,8 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     private static final String SPEED = "speed";
 
     private static final long CONTROLS_HIDE_DELAY_MS = 5000L;
+    private static final long ADJUST_HIDE_DELAY_MS = 800L;
+    private static final long ADJUST_FADE_MS = 160L;
     private static final long TICK_MS = 250L;
     private static final long SKIP_STEP_MS = 10_000L;
     private static final float[] SPEEDS = {1f, 1.25f, 1.5f, 2f};
@@ -83,6 +89,21 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     private PlayerView playerView;
     private OfflineGestureLayer gestureLayer;
     private OfflineSeekFeedbackView seekFeedback;
+    private View adjustFeedback;
+    private ImageView adjustFeedbackIcon;
+    private TextView adjustFeedbackLabel;
+    private ProgressBar adjustFeedbackProgress;
+    private AudioManager audioManager;
+    private boolean adjustingBrightness;
+    private float adjustInitialBrightness;
+    private int adjustInitialVolume;
+    private int adjustMaxVolume;
+    private int adjustLastVolumeIndex;
+    private float adjustLastBrightness;
+    private int adjustFeedbackGeneration;
+    private int adjustFeedbackShownPercent = -1;
+    private int adjustFeedbackShownIcon;
+    private boolean adjustFeedbackShownBrightness;
 
     private View controlsPortrait;
     private ImageButton portraitRewind;
@@ -152,6 +173,19 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         hideControls();
     };
 
+    private final Runnable hideAdjustFeedbackRunnable = () -> {
+        final int generation = ++adjustFeedbackGeneration;
+        adjustFeedback.animate()
+                .alpha(0f)
+                .setDuration(ADJUST_FADE_MS)
+                .withEndAction(() -> {
+                    if (generation != adjustFeedbackGeneration) return;
+                    adjustFeedback.setVisibility(View.GONE);
+                    adjustFeedback.setAlpha(1f);
+                })
+                .start();
+    };
+
     public static void start(Context context, String id) {
         context.startActivity(new Intent(context, OfflinePlayerActivity.class).putExtra(EXTRA_ID, id));
     }
@@ -173,6 +207,11 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         playerView = findViewById(R.id.offline_player);
         gestureLayer = findViewById(R.id.player_gesture);
         seekFeedback = findViewById(R.id.player_seek_feedback);
+        adjustFeedback = findViewById(R.id.player_adjust_feedback);
+        adjustFeedbackIcon = findViewById(R.id.adjust_feedback_icon);
+        adjustFeedbackLabel = findViewById(R.id.adjust_feedback_label);
+        adjustFeedbackProgress = findViewById(R.id.adjust_feedback_progress);
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         bindPortraitControls();
         bindFullscreenControls();
         bindEpisodePanel();
@@ -826,9 +865,11 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     private void toggleSettings() {
         if (!fullscreen) return;
         settingsOpen = !settingsOpen;
+        updateAdjustEnabled();
         if (settingsOpen) {
             controlsVisible = true;
             cancelHide();
+            hideAdjustFeedbackNow();
         } else {
             scheduleHide();
         }
@@ -838,6 +879,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     private void closeSettings() {
         if (!settingsOpen) return;
         settingsOpen = false;
+        updateAdjustEnabled();
         updateControlsVisibility();
         scheduleHide();
     }
@@ -854,6 +896,8 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         controlsVisible = false;
         cancelHide();
         gestureLayer.cancelAll();
+        updateAdjustEnabled();
+        hideAdjustFeedbackNow();
         updateControlsVisibility();
         int selection = Math.max(0, queue.currentIndex - 2);
         episodeList.post(() -> episodeList.setSelection(selection));
@@ -863,6 +907,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         if (!episodesOpen) return;
         episodesOpen = false;
         controlsVisible = true;
+        updateAdjustEnabled();
         updateControlsVisibility();
         scheduleHide();
     }
@@ -898,6 +943,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         int playlistIndex = findPlaylistIndex(entry.id);
         if (playlistIndex < 0) return;
         gestureLayer.cancelAll();
+        hideAdjustFeedbackNow();
         seekFeedback.hideNow();
         cancelHide();
         episodesOpen = false;
@@ -905,6 +951,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         controlsVisible = false;
         dragging = false;
         ended = false;
+        updateAdjustEnabled();
         player.seekTo(playlistIndex, 0);
         player.setPlayWhenReady(true);
         updateControlsVisibility();
@@ -916,6 +963,9 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         episodesOpen = false;
         settingsOpen = false;
         dragging = false;
+        gestureLayer.cancelAll();
+        hideAdjustFeedbackNow();
+        updateAdjustEnabled();
         if (enable) {
             previousOrientation = getRequestedOrientation();
             fullscreenPortrait = isPortraitVideo();
@@ -952,6 +1002,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     private void hideControls() {
         controlsVisible = false;
         settingsOpen = false;
+        updateAdjustEnabled();
         cancelHide();
         updateControlsVisibility();
     }
@@ -969,6 +1020,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
 
     @Override
     public void onSingleTap() {
+        hideAdjustFeedbackNow();
         if (episodesOpen) {
             closeEpisodes();
             return;
@@ -983,6 +1035,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
 
     @Override
     public void onSkip(boolean forward, int totalSeconds) {
+        hideAdjustFeedbackNow();
         skipBy(forward ? SKIP_STEP_MS : -SKIP_STEP_MS);
         seekFeedback.show(forward, totalSeconds);
     }
@@ -990,6 +1043,122 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     @Override
     public void onSkipEnd() {
         seekFeedback.hideNow();
+    }
+
+    @Override
+    public void onAdjustStart(boolean brightness) {
+        seekFeedback.hideNow();
+        adjustingBrightness = brightness;
+        if (brightness) {
+            adjustInitialBrightness = readCurrentBrightness();
+            adjustLastBrightness = adjustInitialBrightness;
+            showAdjustFeedback(true, OfflineAdjustMath.percent(adjustInitialBrightness));
+        } else {
+            adjustMaxVolume = 0;
+            adjustInitialVolume = 0;
+            if (audioManager != null) {
+                adjustMaxVolume = Math.max(0, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                adjustInitialVolume = Math.max(0, Math.min(adjustMaxVolume,
+                        audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)));
+            }
+            adjustLastVolumeIndex = adjustInitialVolume;
+            showAdjustFeedback(false, OfflineAdjustMath.volumePercent(adjustInitialVolume, adjustMaxVolume));
+        }
+    }
+
+    @Override
+    public void onAdjust(boolean brightness, float deltaRatio) {
+        if (brightness != adjustingBrightness) return;
+        if (brightness) {
+            float value = OfflineAdjustMath.brightness(adjustInitialBrightness, deltaRatio);
+            if (Math.abs(value - adjustLastBrightness) > 0.0001f) {
+                adjustLastBrightness = value;
+                applyWindowBrightness(value);
+            }
+            showAdjustFeedback(true, OfflineAdjustMath.percent(value));
+        } else if (audioManager != null) {
+            int index = OfflineAdjustMath.volumeIndex(adjustInitialVolume, adjustMaxVolume, deltaRatio);
+            if (index != adjustLastVolumeIndex) {
+                adjustLastVolumeIndex = index;
+                try {
+                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, index, 0);
+                } catch (RuntimeException ignored) {
+                }
+            }
+            showAdjustFeedback(false, OfflineAdjustMath.volumePercent(index, adjustMaxVolume));
+        }
+    }
+
+    @Override
+    public void onAdjustEnd() {
+        handler.removeCallbacks(hideAdjustFeedbackRunnable);
+        if (adjustFeedback.getVisibility() == View.VISIBLE) {
+            handler.postDelayed(hideAdjustFeedbackRunnable, ADJUST_HIDE_DELAY_MS);
+        }
+    }
+
+    private void updateAdjustEnabled() {
+        gestureLayer.setAdjustEnabled(!episodesOpen && !settingsOpen);
+    }
+
+    private float readCurrentBrightness() {
+        float value = getWindow().getAttributes().screenBrightness;
+        if (value >= 0f && value <= 1f) return value;
+        try {
+            int system = Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS);
+            return Math.max(0f, Math.min(1f, system / 255f));
+        } catch (RuntimeException | Settings.SettingNotFoundException error) {
+            return 0.5f;
+        }
+    }
+
+    private void applyWindowBrightness(float value) {
+        WindowManager.LayoutParams attributes = getWindow().getAttributes();
+        attributes.screenBrightness = value;
+        getWindow().setAttributes(attributes);
+    }
+
+    private void showAdjustFeedback(boolean brightness, int percent) {
+        int clamped = Math.max(0, Math.min(100, percent));
+        int iconRes = adjustIconRes(brightness, clamped);
+        handler.removeCallbacks(hideAdjustFeedbackRunnable);
+        adjustFeedbackGeneration++;
+        adjustFeedback.animate().cancel();
+        adjustFeedback.setAlpha(1f);
+        if (clamped != adjustFeedbackShownPercent
+                || brightness != adjustFeedbackShownBrightness
+                || iconRes != adjustFeedbackShownIcon) {
+            adjustFeedbackShownPercent = clamped;
+            adjustFeedbackShownBrightness = brightness;
+            adjustFeedbackShownIcon = iconRes;
+            adjustFeedbackIcon.setImageResource(iconRes);
+            adjustFeedbackLabel.setText(getString(brightness
+                    ? R.string.offline_player_brightness_percent
+                    : R.string.offline_player_volume_percent, clamped));
+            adjustFeedbackProgress.setProgress(clamped);
+        }
+        if (adjustFeedback.getVisibility() != View.VISIBLE) adjustFeedback.setVisibility(View.VISIBLE);
+    }
+
+    private static int adjustIconRes(boolean brightness, int percent) {
+        if (brightness) {
+            if (percent < 35) return R.drawable.offline_ic_bright_low;
+            if (percent < 70) return R.drawable.offline_ic_bright_medium;
+            return R.drawable.offline_ic_bright_high;
+        }
+        if (percent < 35) return R.drawable.offline_ic_volume_low;
+        if (percent < 70) return R.drawable.offline_ic_volume_medium;
+        return R.drawable.offline_ic_volume_high;
+    }
+
+    private void hideAdjustFeedbackNow() {
+        handler.removeCallbacks(hideAdjustFeedbackRunnable);
+        adjustFeedbackGeneration++;
+        if (adjustFeedback != null) {
+            adjustFeedback.animate().cancel();
+            adjustFeedback.setAlpha(1f);
+            adjustFeedback.setVisibility(View.GONE);
+        }
     }
 
     private void reportLoadFailure(String id, String reason, @Nullable Throwable error) {
@@ -1048,6 +1217,8 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     @Override
     public void onConfigurationChanged(@NonNull Configuration config) {
         super.onConfigurationChanged(config);
+        gestureLayer.cancelAll();
+        hideAdjustFeedbackNow();
         if (fullscreen) hideSystemUi();
         updateControlsVisibility();
         ViewCompat.requestApplyInsets(root);
@@ -1072,6 +1243,9 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         dragging = false;
         settingsOpen = false;
         episodesOpen = false;
+        gestureLayer.cancelAll();
+        hideAdjustFeedbackNow();
+        updateAdjustEnabled();
         queue = null;
         loadRecord(currentId, position, playWhenReady);
         if (player != null) {
@@ -1088,6 +1262,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         handler.removeCallbacks(progressTicker);
         cancelHide();
         gestureLayer.cancelAll();
+        hideAdjustFeedbackNow();
         seekFeedback.hideNow();
         savePosition();
         releaseController();

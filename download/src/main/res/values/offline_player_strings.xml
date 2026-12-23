@@ -19,6 +19,8 @@
     <string name="offline_player_forward_10">Forward 10 seconds</string>
     <string name="offline_player_seek_forward">Forward %1$d s</string>
     <string name="offline_player_seek_back">Rewind %1$d s</string>
+    <string name="offline_player_brightness_percent">Brightness %1$d%%</string>
+    <string name="offline_player_volume_percent">Volume %1$d%%</string>
     <string name="offline_player_fullscreen">Fullscreen</string>
     <string name="offline_player_cast">Cast</string>
     <string name="offline_player_info_label">Download info</string>

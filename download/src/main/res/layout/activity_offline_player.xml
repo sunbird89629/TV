@@ -44,6 +44,8 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
 
+        <include layout="@layout/view_offline_adjust_feedback" />
+
         <include layout="@layout/view_offline_episode_panel" />
 
     </FrameLayout>

@@ -19,6 +19,8 @@
     <string name="offline_player_forward_10">快进 10 秒</string>
     <string name="offline_player_seek_forward">快进 %1$d 秒</string>
     <string name="offline_player_seek_back">快退 %1$d 秒</string>
+    <string name="offline_player_brightness_percent">亮度 %1$d%%</string>
+    <string name="offline_player_volume_percent">音量 %1$d%%</string>
     <string name="offline_player_fullscreen">全屏</string>
     <string name="offline_player_cast">投屏</string>
     <string name="offline_player_info_label">下载信息</string>

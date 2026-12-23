@@ -12,8 +12,14 @@ import android.view.ViewConfiguration;
 import androidx.annotation.Nullable;
 
 /**
- * Empty-area gesture layer: single tap toggles controls after a short delay, repeated taps on
- * one side step rewind/forward by 10 seconds and accumulate while the feedback bubble is showing.
+ * Empty-area gesture layer:
+ * <ul>
+ *     <li>single tap toggles controls after a short delay;</li>
+ *     <li>repeated taps on one side step rewind/forward by 10 seconds and accumulate while the
+ *     feedback bubble is showing;</li>
+ *     <li>vertical drags adjust brightness on the left half and volume on the right half, with
+ *     upward drags increasing the value.</li>
+ * </ul>
  */
 public final class OfflineGestureLayer extends View {
 
@@ -23,7 +29,15 @@ public final class OfflineGestureLayer extends View {
         void onSkip(boolean forward, int totalSeconds);
 
         void onSkipEnd();
+
+        void onAdjustStart(boolean brightness);
+
+        void onAdjust(boolean brightness, float deltaRatio);
+
+        void onAdjustEnd();
     }
+
+    private enum Mode {PENDING, ADJUST, IGNORE}
 
     private static final long SINGLE_TAP_DELAY_MS = 280L;
     private static final long DOUBLE_TAP_WINDOW_MS = 320L;
@@ -37,6 +51,9 @@ public final class OfflineGestureLayer extends View {
     private float downX;
     private float downY;
     private boolean tracking;
+    private Mode mode = Mode.PENDING;
+    private boolean adjustEnabled = true;
+    private boolean adjustBrightness;
     private boolean hasPending;
     private boolean pendingForward;
     private long pendingAt;
@@ -66,6 +83,16 @@ public final class OfflineGestureLayer extends View {
         this.listener = listener;
     }
 
+    /** Enables or disables vertical brightness/volume drags; active drags are ended. */
+    public void setAdjustEnabled(boolean enabled) {
+        if (adjustEnabled == enabled) return;
+        adjustEnabled = enabled;
+        if (!enabled && mode == Mode.ADJUST) {
+            mode = Mode.IGNORE;
+            if (listener != null) listener.onAdjustEnd();
+        }
+    }
+
     /** Cancels any pending tap/accumulation timers and hides the feedback bubble. */
     public void cancelAll() {
         handler.removeCallbacks(pendingTap);
@@ -74,7 +101,12 @@ public final class OfflineGestureLayer extends View {
         resetScheduled = false;
         count = 0;
         tracking = false;
-        if (listener != null) listener.onSkipEnd();
+        boolean wasAdjusting = mode == Mode.ADJUST;
+        mode = Mode.PENDING;
+        if (listener != null) {
+            listener.onSkipEnd();
+            if (wasAdjusting) listener.onAdjustEnd();
+        }
     }
 
     @Override
@@ -82,12 +114,32 @@ public final class OfflineGestureLayer extends View {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 tracking = true;
+                mode = Mode.PENDING;
                 downX = event.getX();
                 downY = event.getY();
+                return true;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                if (mode == Mode.ADJUST) {
+                    mode = Mode.IGNORE;
+                    if (listener != null) listener.onAdjustEnd();
+                } else {
+                    mode = Mode.IGNORE;
+                }
+                if (tracking) clearPendingTapAndSkip();
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                handleMove(event);
                 return true;
             case MotionEvent.ACTION_UP:
                 if (!tracking) return false;
                 tracking = false;
+                Mode finished = mode;
+                mode = Mode.PENDING;
+                if (finished == Mode.ADJUST) {
+                    if (listener != null) listener.onAdjustEnd();
+                    return true;
+                }
+                if (finished == Mode.IGNORE) return true;
                 float dx = event.getX() - downX;
                 float dy = event.getY() - downY;
                 if (dx * dx + dy * dy <= touchSlop * touchSlop) {
@@ -98,10 +150,58 @@ public final class OfflineGestureLayer extends View {
                 return true;
             case MotionEvent.ACTION_CANCEL:
                 tracking = false;
+                boolean wasAdjusting = mode == Mode.ADJUST;
+                mode = Mode.PENDING;
+                if (wasAdjusting && listener != null) listener.onAdjustEnd();
                 return true;
             default:
                 return true;
         }
+    }
+
+    private void handleMove(MotionEvent event) {
+        if (!tracking) return;
+        if (event.getPointerCount() > 1) {
+            if (mode == Mode.ADJUST) {
+                mode = Mode.IGNORE;
+                if (listener != null) listener.onAdjustEnd();
+            } else {
+                mode = Mode.IGNORE;
+            }
+            return;
+        }
+        float dx = event.getX() - downX;
+        float dy = event.getY() - downY;
+        if (mode == Mode.PENDING) {
+            if (dx * dx + dy * dy <= touchSlop * touchSlop) return;
+            if (adjustEnabled && Math.abs(dy) > Math.abs(dx)) {
+                mode = Mode.ADJUST;
+                adjustBrightness = downX < getWidth() / 2f;
+                clearPendingTapAndSkip();
+                if (listener != null) listener.onAdjustStart(adjustBrightness);
+                dispatchAdjust(event.getY());
+            } else {
+                mode = Mode.IGNORE;
+            }
+            return;
+        }
+        if (mode == Mode.ADJUST) dispatchAdjust(event.getY());
+    }
+
+    private void clearPendingTapAndSkip() {
+        handler.removeCallbacks(pendingTap);
+        handler.removeCallbacks(finishAccumulation);
+        hasPending = false;
+        resetScheduled = false;
+        count = 0;
+        if (listener != null) listener.onSkipEnd();
+    }
+
+    private void dispatchAdjust(float y) {
+        int height = getHeight();
+        if (height <= 0) return;
+        float deltaRatio = (downY - y) / height;
+        if (listener != null) listener.onAdjust(adjustBrightness, deltaRatio);
     }
 
     @Override
@@ -151,6 +251,8 @@ public final class OfflineGestureLayer extends View {
     protected void onDetachedFromWindow() {
         handler.removeCallbacks(pendingTap);
         handler.removeCallbacks(finishAccumulation);
+        tracking = false;
+        mode = Mode.PENDING;
         super.onDetachedFromWindow();
     }
 }
