@@ -14,13 +14,12 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.Nullable;
-import androidx.core.content.ContextCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 
-/** White bottom sheet for enabling a follow and picking its check frequency. */
+/** White bottom sheet for enabling a follow. Checks run automatically on a fixed 2-hour interval. */
 public final class FollowEnableDialog {
 
     private FollowEnableDialog() {
@@ -48,9 +47,6 @@ public final class FollowEnableDialog {
 
         TextView subtitle = root.findViewById(R.id.follow_enable_subtitle);
         TextView desc = root.findViewById(R.id.follow_enable_desc);
-        TextView freq6 = root.findViewById(R.id.follow_enable_freq_6);
-        TextView freq12 = root.findViewById(R.id.follow_enable_freq_12);
-        TextView freq24 = root.findViewById(R.id.follow_enable_freq_24);
         View cancel = root.findViewById(R.id.follow_enable_cancel);
         View confirm = root.findViewById(R.id.follow_enable_confirm);
 
@@ -64,26 +60,6 @@ public final class FollowEnableDialog {
         } else {
             desc.setText(activity.getString(R.string.offline_follow_auto_download_desc_generic, latest));
         }
-
-        final int[] selected = {OfflineFollowRules.DEFAULT_FREQUENCY_HOURS};
-        TextView[] tabs = {freq6, freq12, freq24};
-        int[] values = {6, 12, 24};
-        Runnable render = () -> {
-            for (int i = 0; i < tabs.length; i++) {
-                boolean on = values[i] == selected[0];
-                tabs[i].setBackgroundResource(on ? R.drawable.offline_bg_pill_dark : 0);
-                tabs[i].setTextColor(ContextCompat.getColor(activity,
-                        on ? R.color.offline_white : R.color.offline_black));
-            }
-        };
-        for (int i = 0; i < tabs.length; i++) {
-            final int hours = values[i];
-            tabs[i].setOnClickListener(view -> {
-                selected[0] = hours;
-                render.run();
-            });
-        }
-        render.run();
 
         int baseBottom = root.getPaddingBottom();
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
@@ -99,7 +75,7 @@ public final class FollowEnableDialog {
             OfflineFollowStore.Follow follow;
             try {
                 follow = new OfflineFollowStore(activity.getApplicationContext())
-                        .follow(candidate, selected[0]);
+                        .follow(candidate);
             } catch (RuntimeException error) {
                 follow = null;
             }

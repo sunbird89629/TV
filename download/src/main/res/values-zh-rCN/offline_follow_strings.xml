@@ -1,16 +1,11 @@
 <resources>
     <string name="offline_follow_title">追剧</string>
     <string name="offline_follow_following">追剧中</string>
-    <string name="offline_follow_paused">已暂停</string>
     <string name="offline_follow_subtitle">%1$s · 更新至%2$s · 线路 %3$s</string>
     <string name="offline_follow_auto_download_title">自动下载新集</string>
     <string name="offline_follow_auto_download_desc">更新至%1$s，将从%2$s起自动下载</string>
     <string name="offline_follow_auto_download_desc_generic">更新至%1$s，后续新集将自动下载</string>
     <string name="offline_follow_next_episode">第 %1$d 集</string>
-    <string name="offline_follow_frequency_label">检查频率</string>
-    <string name="offline_follow_freq_6h">每 6 小时</string>
-    <string name="offline_follow_freq_12h">每 12 小时</string>
-    <string name="offline_follow_freq_24h">每天</string>
     <string name="offline_follow_wifi_hint">自动下载遵循「仅通过 Wi-Fi 下载」设置</string>
     <string name="offline_follow_cancel">取消</string>
     <string name="offline_follow_enable_confirm">开启追剧</string>
@@ -21,12 +16,9 @@
     <string name="offline_follow_status_downloading">已追到%1$s · %2$s自动下载中 · %3$d%%</string>
     <string name="offline_follow_status_failed">检查失败 · 前往重试</string>
     <string name="offline_follow_status_download_failed">%1$s下载失败 · 前往下载中心</string>
-    <string name="offline_follow_status_paused">已暂停自动检查 · 更新至%1$s</string>
-    <string name="offline_follow_manage_meta_next">上次检查：%1$s · 下次约 %2$s</string>
-    <string name="offline_follow_manage_meta_auto_off">自动检查已关闭 · 可手动立即检查</string>
+    <string name="offline_follow_manage_meta">上次检查：%1$s</string>
     <string name="offline_follow_manage_meta_failed">上次成功：%1$s</string>
     <string name="offline_follow_never_checked">尚未检查</string>
-    <string name="offline_follow_auto_check">自动检查</string>
     <string name="offline_follow_check_now">立即检查</string>
     <string name="offline_follow_checking">检查中…</string>
     <string name="offline_follow_cancel_follow">取消追剧</string>
@@ -42,13 +34,12 @@
     <string name="offline_follow_row_downloading">%1$s自动下载中 · %2$d%%</string>
     <string name="offline_follow_row_latest_added">已自动下载%1$s · 已是最新</string>
     <string name="offline_follow_row_latest_plain">已是最新</string>
-    <string name="offline_follow_row_paused">已暂停自动检查 · 更新至%1$s</string>
     <string name="offline_follow_row_failed">检查失败 · 前往重试</string>
     <string name="offline_follow_row_download_failed">%1$s下载失败 · 前往下载中心</string>
     <string name="offline_follow_row_tag_new">新集</string>
-    <string name="offline_follow_row_meta">%1$s · %2$s检查</string>
-    <string name="offline_follow_row_meta_last_success">%1$s · 上次成功 %2$s</string>
-    <string name="offline_follow_list_footer">追剧会按设定频率定时检查，更新后自动下载新集\n自动下载遵循「仅通过 Wi-Fi 下载」设置</string>
+    <string name="offline_follow_row_meta">%1$s检查</string>
+    <string name="offline_follow_row_meta_last_success">上次成功 %1$s</string>
+    <string name="offline_follow_list_footer">追剧会定时检查更新，更新后自动下载新集\n自动下载遵循「仅通过 Wi-Fi 下载」设置</string>
     <string name="offline_follow_list_empty_title">还没有追剧</string>
     <string name="offline_follow_list_empty_hint">在剧集播放页点击「追剧」，\n更新后会自动下载新集</string>
     <string name="offline_follow_list_empty_browse">去首页看看</string>
@@ -61,10 +52,12 @@
     <string name="offline_follow_entry_summary_latest">%1$d 部 · 已是最新</string>
     <string name="offline_follow_entry_summary_empty">暂无追剧</string>
     <string name="offline_follow_tag">追剧</string>
+    <string name="offline_follow_series_pill">追剧</string>
+    <string name="offline_follow_series_following_pill">追剧中</string>
     <string name="offline_follow_auto_download_status">追剧自动下载</string>
     <string name="offline_follow_settings_section">追剧</string>
     <string name="offline_follow_settings_auto">自动检查追剧更新</string>
-    <string name="offline_follow_settings_hint">按每部剧的检查频率定时检查，新集自动下载</string>
+    <string name="offline_follow_settings_hint">定时检查追剧更新，新集自动下载</string>
     <string name="offline_follow_default_line">默认线路</string>
     <string name="offline_follow_default_quality">默认画质</string>
     <string name="offline_follow_unknown_title">剧集</string>
@@ -73,6 +66,4 @@
     <string name="offline_follow_time_hours">%1$d 小时前</string>
     <string name="offline_follow_time_yesterday">昨天 %1$s</string>
     <string name="offline_follow_time_date">%1$d月%2$d日 %3$s</string>
-    <string name="offline_follow_next_minutes">%1$d 分钟</string>
-    <string name="offline_follow_next_hours">%1$d 小时</string>
 </resources>

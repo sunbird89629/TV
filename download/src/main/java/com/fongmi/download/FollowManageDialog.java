@@ -25,14 +25,13 @@ import androidx.media3.exoplayer.offline.DownloadManager;
 
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-import com.google.android.material.materialswitch.MaterialSwitch;
 
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Manage bottom sheet: status, frequency, auto-check switch, check now and cancel follow. */
+/** Manage bottom sheet: status, check now and cancel follow. */
 public final class FollowManageDialog {
 
     private FollowManageDialog() {
@@ -65,16 +64,10 @@ public final class FollowManageDialog {
         private TextView badge;
         private TextView statusTitle;
         private TextView statusMeta;
-        private TextView freq6;
-        private TextView freq12;
-        private TextView freq24;
-        private MaterialSwitch autoSwitch;
         private TextView cancel;
         private TextView check;
 
-        private boolean binding;
         private boolean checking;
-        private int selectedFrequency = OfflineFollowRules.DEFAULT_FREQUENCY_HOURS;
 
         private final OfflineFollowStore.Listener followListener = this::refresh;
         private final DownloadManager.Listener downloadListener = new DownloadManager.Listener() {
@@ -141,26 +134,9 @@ public final class FollowManageDialog {
             badge = root.findViewById(R.id.follow_manage_badge);
             statusTitle = root.findViewById(R.id.follow_manage_status_title);
             statusMeta = root.findViewById(R.id.follow_manage_status_meta);
-            freq6 = root.findViewById(R.id.follow_manage_freq_6);
-            freq12 = root.findViewById(R.id.follow_manage_freq_12);
-            freq24 = root.findViewById(R.id.follow_manage_freq_24);
-            autoSwitch = root.findViewById(R.id.follow_manage_auto);
             cancel = root.findViewById(R.id.follow_manage_cancel);
             check = root.findViewById(R.id.follow_manage_check);
 
-            TextView[] tabs = {freq6, freq12, freq24};
-            int[] values = {6, 12, 24};
-            for (int i = 0; i < tabs.length; i++) {
-                final int hours = values[i];
-                tabs[i].setOnClickListener(view -> changeFrequency(hours));
-            }
-            autoSwitch.setOnCheckedChangeListener((button, checked) -> {
-                if (binding) return;
-                if (!store.setAutoCheck(followId, checked)) return;
-                OfflineFollowScheduler.sync(activity.getApplicationContext());
-                refresh();
-                notifyChanged();
-            });
             cancel.setOnClickListener(view -> confirmCancel());
             check.setOnClickListener(view -> startCheck());
         }
@@ -176,41 +152,17 @@ public final class FollowManageDialog {
             ViewCompat.requestApplyInsets(root);
         }
 
-        private void changeFrequency(int hours) {
-            if (store.updateFrequency(followId, hours)) {
-                OfflineFollowScheduler.sync(activity.getApplicationContext());
-                refresh();
-                notifyChanged();
-            }
-        }
-
         private void refresh() {
             OfflineFollowStore.Follow follow = store == null ? null : store.find(followId);
             if (follow == null) {
                 if (dialog != null && dialog.isShowing()) dialog.dismiss();
                 return;
             }
-            selectedFrequency = follow.frequencyHours();
             subtitle.setText(OfflineFollowUi.subtitle(activity, follow.title(), follow.latestName(),
                     follow.lineLabel()));
-            badge.setText(follow.autoCheck() ? R.string.offline_follow_following : R.string.offline_follow_paused);
-            renderTabs();
-            binding = true;
-            autoSwitch.setChecked(follow.autoCheck());
-            binding = false;
+            badge.setText(R.string.offline_follow_following);
             renderCheckButton();
             refreshStatusAsync();
-        }
-
-        private void renderTabs() {
-            TextView[] tabs = {freq6, freq12, freq24};
-            int[] values = {6, 12, 24};
-            for (int i = 0; i < tabs.length; i++) {
-                boolean on = values[i] == selectedFrequency;
-                tabs[i].setBackgroundResource(on ? R.drawable.offline_bg_pill_dark : 0);
-                tabs[i].setTextColor(ContextCompat.getColor(activity,
-                        on ? R.color.offline_white : R.color.offline_black));
-            }
         }
 
         private void renderCheckButton() {

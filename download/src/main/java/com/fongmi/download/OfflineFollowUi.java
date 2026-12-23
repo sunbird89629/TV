@@ -21,15 +21,6 @@ final class OfflineFollowUi {
     private OfflineFollowUi() {
     }
 
-    static String frequencyLabel(Context context, int hours) {
-        int res = switch (OfflineFollowRules.normalizeFrequency(hours)) {
-            case 12 -> R.string.offline_follow_freq_12h;
-            case 24 -> R.string.offline_follow_freq_24h;
-            default -> R.string.offline_follow_freq_6h;
-        };
-        return context.getString(res);
-    }
-
     static String lineLabel(Context context, OfflineFollowStore.Follow follow) {
         String line = follow.lineLabel();
         return line == null || line.isEmpty() ? context.getString(R.string.offline_follow_default_line) : line;
@@ -105,7 +96,6 @@ final class OfflineFollowUi {
             case DOWNLOADING -> context.getString(R.string.offline_follow_status_downloading,
                     latest, status.episodeName(), status.percent());
             case UP_TO_DATE -> context.getString(R.string.offline_follow_status_latest, latest);
-            case PAUSED -> context.getString(R.string.offline_follow_status_paused, latest);
             case FAILED -> context.getString(R.string.offline_follow_status_failed);
             case DOWNLOAD_FAILED -> context.getString(R.string.offline_follow_status_download_failed,
                     status.episodeName());
@@ -114,14 +104,12 @@ final class OfflineFollowUi {
 
     static String rowStatus(Context context, OfflineFollowStore.Follow follow,
                             OfflineFollowRules.Status status) {
-        String latest = latestName(context, follow.latestName());
         return switch (status.kind()) {
             case DOWNLOADING -> context.getString(R.string.offline_follow_row_downloading,
                     status.episodeName(), status.percent());
             case UP_TO_DATE -> status.lastAddedName() == null || status.lastAddedName().isEmpty()
                     ? context.getString(R.string.offline_follow_row_latest_plain)
                     : context.getString(R.string.offline_follow_row_latest_added, status.lastAddedName());
-            case PAUSED -> context.getString(R.string.offline_follow_row_paused, latest);
             case FAILED -> context.getString(R.string.offline_follow_row_failed);
             case DOWNLOAD_FAILED -> context.getString(R.string.offline_follow_row_download_failed,
                     status.episodeName());
@@ -134,15 +122,14 @@ final class OfflineFollowUi {
     }
 
     static String rowMeta(Context context, OfflineFollowStore.Follow follow, long now) {
-        String frequency = frequencyLabel(context, follow.frequencyHours());
         if (follow.lastError() != null) {
             long success = follow.lastSuccessAt() > 0 ? follow.lastSuccessAt() : follow.createdAt();
             return context.getString(R.string.offline_follow_row_meta_last_success,
-                    frequency, relativeTime(context, success, now));
+                    relativeTime(context, success, now));
         }
         long checked = follow.lastCheckAt() > 0 ? follow.lastCheckAt() : follow.createdAt();
         return context.getString(R.string.offline_follow_row_meta,
-                frequency, relativeTime(context, checked, now));
+                relativeTime(context, checked, now));
     }
 
     static String manageMeta(Context context, OfflineFollowStore.Follow follow, long now) {
@@ -151,13 +138,9 @@ final class OfflineFollowUi {
             return context.getString(R.string.offline_follow_manage_meta_failed,
                     relativeTime(context, success, now));
         }
-        if (!follow.autoCheck()) {
-            return context.getString(R.string.offline_follow_manage_meta_auto_off);
-        }
         long checked = follow.lastCheckAt() > 0 ? follow.lastCheckAt() : follow.createdAt();
-        long next = Math.max(now, OfflineFollowRules.nextCheckAt(follow));
-        return context.getString(R.string.offline_follow_manage_meta_next,
-                relativeTime(context, checked, now), nextRelative(context, next, now));
+        return context.getString(R.string.offline_follow_manage_meta,
+                relativeTime(context, checked, now));
     }
 
     static String relativeTime(Context context, long millis, long now) {
@@ -183,16 +166,6 @@ final class OfflineFollowUi {
         }
         return context.getString(R.string.offline_follow_time_date,
                 then.get(Calendar.MONTH) + 1, then.get(Calendar.DAY_OF_MONTH), clock);
-    }
-
-    static String nextRelative(Context context, long nextAt, long now) {
-        long remaining = Math.max(60_000L, nextAt - now);
-        if (remaining < 3_600_000L) {
-            long minutes = Math.max(1, remaining / 60_000L);
-            return context.getString(R.string.offline_follow_next_minutes, minutes);
-        }
-        long hours = Math.max(1, remaining / 3_600_000L);
-        return context.getString(R.string.offline_follow_next_hours, hours);
     }
 
     static String toastForOutcome(Context context, OfflineFollowChecker.Outcome outcome) {

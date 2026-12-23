@@ -68,7 +68,7 @@ public final class OfflineFollowChecker {
         return startCheck(app, followId.trim(), callback);
     }
 
-    /** Checks every followed series, regardless of the auto-check switches. */
+    /** Checks every followed series, regardless of the global auto-check switch. */
     public static void checkAll(Context context, @Nullable AllCallback callback) {
         Context app = application(context);
         if (app == null) {
@@ -85,8 +85,8 @@ public final class OfflineFollowChecker {
     }
 
     /**
-     * Checks follows whose automatic check is due. Honours the global switch and each follow's
-     * auto-check flag. Runs on the main thread for the due selection; callbacks are main thread.
+     * Checks follows that are due for the fixed 2-hour interval. Honours the global auto-check
+     * switch. Runs on the main thread for the due selection; callbacks are main thread.
      */
     public static void runDue(Context context, @Nullable AllCallback callback) {
         Context app = application(context);

@@ -35,31 +35,6 @@
             android:textColor="@color/dlg_black"
             android:textSize="16sp" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/follow_pill"
-            style="@style/Widget.Material3.Button.TonalButton"
-            android:layout_width="wrap_content"
-            android:layout_height="26dp"
-            android:layout_marginStart="8dp"
-            android:backgroundTint="@color/dlg_track"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:text="@string/offline_follow_pill"
-            android:textAllCaps="false"
-            android:textColor="@color/dlg_black"
-            android:textSize="12sp"
-            android:visibility="gone"
-            app:cornerRadius="13dp"
-            app:icon="@drawable/ic_control_follow"
-            app:iconGravity="textStart"
-            app:iconPadding="4dp"
-            app:iconSize="13dp"
-            app:iconTint="@color/dlg_black" />
-
     </LinearLayout>
 
     <com.google.android.material.textview.MaterialTextView
@@ -211,104 +186,81 @@
 
                 <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
+                    android:layout_height="48dp"
+                    android:background="@drawable/dlg_bg_field"
+                    android:gravity="center_vertical"
                     android:orientation="horizontal">
 
                     <LinearLayout
+                        android:id="@+id/range_start"
                         android:layout_width="0dp"
-                        android:layout_height="wrap_content"
+                        android:layout_height="match_parent"
                         android:layout_weight="1"
-                        android:orientation="vertical">
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:orientation="horizontal"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="8dp">
 
                         <com.google.android.material.textview.MaterialTextView
+                            android:id="@+id/range_start_value"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="@string/offline_episode_from"
-                            android:textColor="@color/dlg_secondary"
-                            android:textSize="12sp" />
+                            android:ellipsize="end"
+                            android:fontFamily="sans-serif-medium"
+                            android:fontFeatureSettings="tnum"
+                            android:singleLine="true"
+                            android:textColor="@color/dlg_black"
+                            android:textSize="14sp" />
 
-                        <LinearLayout
-                            android:id="@+id/range_start"
-                            android:layout_width="match_parent"
-                            android:layout_height="44dp"
-                            android:layout_marginTop="6dp"
-                            android:background="@drawable/dlg_bg_field"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:paddingStart="12dp"
-                            android:paddingEnd="10dp">
-
-                            <com.google.android.material.textview.MaterialTextView
-                                android:id="@+id/range_start_value"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:ellipsize="end"
-                                android:fontFamily="sans-serif-medium"
-                                android:singleLine="true"
-                                android:textColor="@color/dlg_black"
-                                android:textSize="14sp" />
-
-                            <androidx.appcompat.widget.AppCompatImageView
-                                android:layout_width="16dp"
-                                android:layout_height="16dp"
-                                android:src="@drawable/offline_ic_chevron"
-                                app:tint="@color/dlg_secondary" />
-
-                        </LinearLayout>
+                        <androidx.appcompat.widget.AppCompatImageView
+                            android:layout_width="14dp"
+                            android:layout_height="14dp"
+                            android:layout_marginStart="4dp"
+                            android:contentDescription="@null"
+                            android:src="@drawable/offline_ic_chevron_down"
+                            app:tint="@color/dlg_secondary" />
 
                     </LinearLayout>
 
-                    <Space
-                        android:layout_width="8dp"
-                        android:layout_height="1dp" />
+                    <com.google.android.material.textview.MaterialTextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="→"
+                        android:textColor="@color/dlg_secondary"
+                        android:textSize="12sp" />
 
                     <LinearLayout
+                        android:id="@+id/range_end"
                         android:layout_width="0dp"
-                        android:layout_height="wrap_content"
+                        android:layout_height="match_parent"
                         android:layout_weight="1"
-                        android:orientation="vertical">
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:orientation="horizontal"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="8dp">
 
                         <com.google.android.material.textview.MaterialTextView
+                            android:id="@+id/range_end_value"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="@string/offline_episode_to"
-                            android:textColor="@color/dlg_secondary"
-                            android:textSize="12sp" />
+                            android:ellipsize="end"
+                            android:fontFamily="sans-serif-medium"
+                            android:fontFeatureSettings="tnum"
+                            android:singleLine="true"
+                            android:textColor="@color/dlg_black"
+                            android:textSize="14sp" />
 
-                        <LinearLayout
-                            android:id="@+id/range_end"
-                            android:layout_width="match_parent"
-                            android:layout_height="44dp"
-                            android:layout_marginTop="6dp"
-                            android:background="@drawable/dlg_bg_field"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal"
-                            android:paddingStart="12dp"
-                            android:paddingEnd="10dp">
-
-                            <com.google.android.material.textview.MaterialTextView
-                                android:id="@+id/range_end_value"
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:ellipsize="end"
-                                android:fontFamily="sans-serif-medium"
-                                android:singleLine="true"
-                                android:textColor="@color/dlg_black"
-                                android:textSize="14sp" />
-
-                            <androidx.appcompat.widget.AppCompatImageView
-                                android:layout_width="16dp"
-                                android:layout_height="16dp"
-                                android:src="@drawable/offline_ic_chevron"
-                                app:tint="@color/dlg_secondary" />
-
-                        </LinearLayout>
+                        <androidx.appcompat.widget.AppCompatImageView
+                            android:layout_width="14dp"
+                            android:layout_height="14dp"
+                            android:layout_marginStart="4dp"
+                            android:contentDescription="@null"
+                            android:src="@drawable/offline_ic_chevron_down"
+                            app:tint="@color/dlg_secondary" />
 
                     </LinearLayout>
 

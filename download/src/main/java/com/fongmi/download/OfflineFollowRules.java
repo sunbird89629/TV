@@ -9,13 +9,13 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Pure follow-series rules: new episode detection, frequency timing and status derivation.
+ * Pure follow-series rules: new episode detection, fixed check timing and status derivation.
  * No Android or media3 types belong here so the rules stay deterministic and unit-testable.
  */
 public final class OfflineFollowRules {
 
-    public static final int DEFAULT_FREQUENCY_HOURS = 6;
-    public static final int[] FREQUENCY_HOURS = {6, 12, 24};
+    public static final int CHECK_INTERVAL_HOURS = 2;
+    public static final long CHECK_INTERVAL_MS = CHECK_INTERVAL_HOURS * 3_600_000L;
 
     private OfflineFollowRules() {
     }
@@ -44,7 +44,7 @@ public final class OfflineFollowRules {
     }
 
     public enum Kind {
-        DOWNLOADING, UP_TO_DATE, PAUSED, FAILED, DOWNLOAD_FAILED
+        DOWNLOADING, UP_TO_DATE, FAILED, DOWNLOAD_FAILED
     }
 
     /**
@@ -59,25 +59,14 @@ public final class OfflineFollowRules {
                          @Nullable String lastAddedName) {
     }
 
-    public static int normalizeFrequency(int hours) {
-        for (int allowed : FREQUENCY_HOURS) {
-            if (allowed == hours) return hours;
-        }
-        return DEFAULT_FREQUENCY_HOURS;
-    }
-
-    public static long frequencyMillis(int hours) {
-        return normalizeFrequency(hours) * 3_600_000L;
-    }
-
     public static long nextCheckAt(OfflineFollowStore.Follow follow) {
         long last = follow.lastCheckAt();
         long base = last > 0 ? last : follow.createdAt();
-        return base + frequencyMillis(follow.frequencyHours());
+        return base + CHECK_INTERVAL_MS;
     }
 
     public static boolean isDue(OfflineFollowStore.Follow follow, long now) {
-        return follow.autoCheck() && (follow.lastCheckAt() <= 0 || now >= nextCheckAt(follow));
+        return follow.lastCheckAt() <= 0 || now >= nextCheckAt(follow);
     }
 
     /**
@@ -145,9 +134,6 @@ public final class OfflineFollowRules {
     public static Status status(OfflineFollowStore.Follow follow, List<AddedState> lastAddedStates) {
         String latest = displayName(follow.latestName(), follow.title());
         List<AddedState> states = lastAddedStates == null ? List.of() : lastAddedStates;
-        if (!follow.autoCheck()) {
-            return new Status(Kind.PAUSED, latest, 0, false, null);
-        }
         if (follow.lastError() != null) {
             return new Status(Kind.FAILED, latest, 0, false, null);
         }

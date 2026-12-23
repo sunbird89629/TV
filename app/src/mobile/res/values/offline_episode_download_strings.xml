@@ -6,8 +6,8 @@
     <string name="offline_episode_mode_range">Range</string>
     <string name="offline_episode_select_label">Episode</string>
     <string name="offline_episode_current_tag">Playing</string>
-    <string name="offline_episode_from">From</string>
-    <string name="offline_episode_to">To</string>
+    <string name="offline_episode_from">Choose start</string>
+    <string name="offline_episode_to">Choose end</string>
     <string name="offline_episode_choose">Choose</string>
     <string name="offline_episode_hint_start_moved">Start moved after the end; the end was cleared. Choose it again.</string>
     <string name="offline_episode_hint_end_before_start">The end must be at or after the start. Choose it again.</string>

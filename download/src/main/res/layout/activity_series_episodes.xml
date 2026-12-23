@@ -97,6 +97,32 @@
 
         </LinearLayout>
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/series_follow"
+            style="@style/Widget.Material3.Button.TonalButton"
+            android:layout_width="wrap_content"
+            android:layout_height="28dp"
+            android:layout_marginStart="8dp"
+            android:layout_gravity="top"
+            android:backgroundTint="@color/offline_track"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingStart="10dp"
+            android:paddingEnd="10dp"
+            android:text="@string/offline_follow_series_pill"
+            android:textAllCaps="false"
+            android:textColor="@color/offline_black"
+            android:textSize="12sp"
+            android:visibility="gone"
+            app:cornerRadius="14dp"
+            app:icon="@drawable/offline_ic_bell"
+            app:iconGravity="textStart"
+            app:iconPadding="4dp"
+            app:iconSize="14dp"
+            app:iconTint="@color/offline_black" />
+
     </LinearLayout>
 
     <com.google.android.flexbox.FlexboxLayout

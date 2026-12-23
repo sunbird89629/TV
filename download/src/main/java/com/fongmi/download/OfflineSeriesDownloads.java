@@ -830,6 +830,35 @@ public final class OfflineSeriesDownloads {
                 source.useParse(), episodes);
     }
 
+    /**
+     * Rebuilds the follow candidate for a stored download group from its approved source context.
+     * Returns {@code null} for legacy groups without source context or when the current
+     * subscription no longer matches the stored fingerprint.
+     */
+    @Nullable
+    public static OfflineFollowCandidate followCandidate(@Nullable Context context,
+                                                         @Nullable String groupId) {
+        String key = normalize(groupId);
+        if (key.isEmpty()) return null;
+        OfflineSeriesStore store = store(context);
+        if (store == null) return null;
+        Batch batch = storedBatch(store, key, List.of());
+        if (batch == null || batch.episodes().isEmpty()) return null;
+        List<OfflineFollowCandidate.Episode> episodes = new ArrayList<>(batch.episodes().size());
+        String vodId = "";
+        for (Episode episode : batch.episodes()) {
+            DownloadTarget target = episode.target();
+            if (vodId.isEmpty()) vodId = target.getVodId();
+            episodes.add(new OfflineFollowCandidate.Episode(target, episode.sourceId()));
+        }
+        if (vodId.isEmpty()) return null;
+        OfflineFollowCandidate candidate = new OfflineFollowCandidate(batch.title(),
+                batch.subscriptionUrl(), batch.siteKey(), vodId, batch.lineKey(), batch.lineLabel(),
+                batch.qualityLabel(), batch.qualityPosition(), batch.builtin(), batch.useParse(),
+                episodes);
+        return candidate.groupId() == null ? null : candidate;
+    }
+
     @Nullable
     private static OfflineSeriesStore.Series findGroup(OfflineSeriesStore store, String groupId) {
         try {

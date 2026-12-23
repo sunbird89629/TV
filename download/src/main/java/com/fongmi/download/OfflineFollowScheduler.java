@@ -10,7 +10,7 @@ import android.content.Context;
  *
  * <p>Uses the platform {@link JobScheduler} with a persisted periodic job (15-minute tick, the
  * platform minimum), so checks survive app restarts and reboots without adding a dependency. Each
- * tick only checks follows that are due for their own 6/12/24-hour frequency.</p>
+ * tick checks follows that are due for the fixed 2-hour interval.</p>
  */
 public final class OfflineFollowScheduler {
 
@@ -46,9 +46,7 @@ public final class OfflineFollowScheduler {
     private static boolean shouldSchedule(Context app) {
         try {
             if (!OfflineDownloadSettings.get(app).followAutoCheck()) return false;
-            for (OfflineFollowStore.Follow follow : new OfflineFollowStore(app).list()) {
-                if (follow.autoCheck()) return true;
-            }
+            return !new OfflineFollowStore(app).list().isEmpty();
         } catch (RuntimeException ignored) {
             // Treat as nothing to schedule.
         }

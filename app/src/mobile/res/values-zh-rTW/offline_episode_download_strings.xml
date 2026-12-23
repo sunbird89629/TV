@@ -6,8 +6,8 @@
     <string name="offline_episode_mode_range">區間</string>
     <string name="offline_episode_select_label">選集</string>
     <string name="offline_episode_current_tag">當前播放</string>
-    <string name="offline_episode_from">從</string>
-    <string name="offline_episode_to">到</string>
+    <string name="offline_episode_from">選擇起始集</string>
+    <string name="offline_episode_to">選擇結束集</string>
     <string name="offline_episode_choose">請選擇</string>
     <string name="offline_episode_hint_start_moved">起點已移到終點之後，終點已清除，請重新選擇</string>
     <string name="offline_episode_hint_end_before_start">終點必須在起點或其後，請重新選擇</string>

@@ -24,9 +24,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * Durable library of followed series.
  *
  * <p>One record per download group ({@link DownloadTarget#getGroupId()}): the original source
- * identity, check frequency, automatic-check flag, the known episode snapshot used to detect new
- * episodes, and the outcome of the latest check. Only a closed reason code is persisted for a
- * failed check; the subscription URL itself is stored as a one-way fingerprint.</p>
+ * identity, the known episode snapshot used to detect new episodes, and the outcome of the latest
+ * check. Following always checks on the fixed 2-hour schedule. Only a closed reason code is
+ * persisted for a failed check; the subscription URL itself is stored as a one-way fingerprint.</p>
  *
  * <p>Writes are serialized with a process-wide lock and a synchronous commit, so a background
  * check and a foreground screen can hold their own instance and still observe each other.</p>
@@ -57,9 +57,9 @@ public final class OfflineFollowStore {
 
     public record Follow(String id, String title, String siteKey, String vodId, String lineKey,
                          String lineLabel, String qualityName, int qualityPosition, boolean builtin,
-                         boolean useParse, String subscriptionFingerprint, int frequencyHours,
-                         boolean autoCheck, long createdAt, long lastCheckAt, long lastSuccessAt,
-                         @Nullable Reason lastError, List<KnownEpisode> known, String latestName,
+                         boolean useParse, String subscriptionFingerprint, long createdAt,
+                         long lastCheckAt, long lastSuccessAt, @Nullable Reason lastError,
+                         List<KnownEpisode> known, String latestName,
                          List<AddedEpisode> lastAdded) {
 
         public Follow {
@@ -72,24 +72,9 @@ public final class OfflineFollowStore {
             qualityName = clean(qualityName);
             qualityPosition = Math.max(0, qualityPosition);
             subscriptionFingerprint = clean(subscriptionFingerprint);
-            frequencyHours = OfflineFollowRules.normalizeFrequency(frequencyHours);
             known = immutableKnown(known);
             latestName = clean(latestName);
             lastAdded = immutableAdded(lastAdded);
-        }
-
-        public Follow withFrequency(int hours) {
-            return new Follow(id, title, siteKey, vodId, lineKey, lineLabel, qualityName,
-                    qualityPosition, builtin, useParse, subscriptionFingerprint,
-                    OfflineFollowRules.normalizeFrequency(hours), autoCheck, createdAt, lastCheckAt,
-                    lastSuccessAt, lastError, known, latestName, lastAdded);
-        }
-
-        public Follow withAutoCheck(boolean value) {
-            return new Follow(id, title, siteKey, vodId, lineKey, lineLabel, qualityName,
-                    qualityPosition, builtin, useParse, subscriptionFingerprint, frequencyHours,
-                    value, createdAt, lastCheckAt, lastSuccessAt, lastError, known, latestName,
-                    lastAdded);
         }
 
         public Follow withSuccess(@Nullable String freshTitle, @Nullable String freshLineLabel,
@@ -98,15 +83,15 @@ public final class OfflineFollowStore {
             String nextTitle = clean(freshTitle).isEmpty() ? title : clean(freshTitle);
             String nextLine = clean(freshLineLabel).isEmpty() ? lineLabel : clean(freshLineLabel);
             return new Follow(id, nextTitle, siteKey, vodId, lineKey, nextLine, qualityName,
-                    qualityPosition, builtin, useParse, subscriptionFingerprint, frequencyHours,
-                    autoCheck, createdAt, now, now, null, freshKnown, freshLatestName,
+                    qualityPosition, builtin, useParse, subscriptionFingerprint, createdAt, now,
+                    now, null, freshKnown, freshLatestName,
                     freshAdded == null || freshAdded.isEmpty() ? lastAdded : freshAdded);
         }
 
         public Follow withFailure(Reason reason, long now) {
             return new Follow(id, title, siteKey, vodId, lineKey, lineLabel, qualityName,
-                    qualityPosition, builtin, useParse, subscriptionFingerprint, frequencyHours,
-                    autoCheck, createdAt, now, lastSuccessAt, reason, known, latestName, lastAdded);
+                    qualityPosition, builtin, useParse, subscriptionFingerprint, createdAt, now,
+                    lastSuccessAt, reason, known, latestName, lastAdded);
         }
     }
 
@@ -161,10 +146,10 @@ public final class OfflineFollowStore {
 
     /**
      * Creates or replaces the follow for the candidate's download group, snapshotting its current
-     * episodes as known and scheduling the next check one frequency from now.
+     * episodes as known and scheduling the next check two hours from now.
      */
     @Nullable
-    public Follow follow(@Nullable OfflineFollowCandidate candidate, int frequencyHours) {
+    public Follow follow(@Nullable OfflineFollowCandidate candidate) {
         if (candidate == null || candidate.episodes().isEmpty()) return null;
         String groupId = candidate.groupId();
         if (groupId == null) return null;
@@ -175,8 +160,7 @@ public final class OfflineFollowStore {
         Follow created = new Follow(groupId, candidate.title(), candidate.siteKey(),
                 candidate.vodId(), candidate.lineKey(), candidate.lineLabel(),
                 candidate.qualityName(), candidate.qualityPosition(), candidate.builtin(),
-                candidate.useParse(), fingerprint(candidate.subscriptionUrl()),
-                OfflineFollowRules.normalizeFrequency(frequencyHours), true, now, now, now,
+                candidate.useParse(), fingerprint(candidate.subscriptionUrl()), now, now, now,
                 null, known, latest, List.of());
         boolean changed;
         synchronized (LOCK) {
@@ -188,41 +172,6 @@ public final class OfflineFollowStore {
         }
         if (changed) notifyListeners();
         return created;
-    }
-
-    public boolean updateFrequency(@Nullable String id, int frequencyHours) {
-        String key = clean(id);
-        if (key.isEmpty()) return false;
-        int hours = OfflineFollowRules.normalizeFrequency(frequencyHours);
-        boolean changed = false;
-        synchronized (LOCK) {
-            String before = read();
-            Library library = decode(before);
-            Follow current = library.find(key);
-            if (current != null && current.frequencyHours() != hours) {
-                library.replace(current.withFrequency(hours));
-                changed = persist(before, encode(library));
-            }
-        }
-        if (changed) notifyListeners();
-        return changed;
-    }
-
-    public boolean setAutoCheck(@Nullable String id, boolean autoCheck) {
-        String key = clean(id);
-        if (key.isEmpty()) return false;
-        boolean changed = false;
-        synchronized (LOCK) {
-            String before = read();
-            Library library = decode(before);
-            Follow current = library.find(key);
-            if (current != null && current.autoCheck() != autoCheck) {
-                library.replace(current.withAutoCheck(autoCheck));
-                changed = persist(before, encode(library));
-            }
-        }
-        if (changed) notifyListeners();
-        return changed;
     }
 
     public boolean remove(@Nullable String id) {
@@ -419,9 +368,7 @@ public final class OfflineFollowStore {
                 string(object, "vodId"), string(object, "lineKey"), string(object, "lineLabel"),
                 string(object, "qualityName"), (int) number(object, "qualityPosition", 0),
                 bool(object, "builtin", false), bool(object, "useParse", false),
-                string(object, "subscriptionFingerprint"), (int) number(object, "frequencyHours",
-                        OfflineFollowRules.DEFAULT_FREQUENCY_HOURS),
-                bool(object, "autoCheck", true), number(object, "createdAt", 0),
+                string(object, "subscriptionFingerprint"), number(object, "createdAt", 0),
                 number(object, "lastCheckAt", 0), number(object, "lastSuccessAt", 0),
                 reason(string(object, "lastError")), known, string(object, "latestName"), added);
     }
@@ -443,8 +390,6 @@ public final class OfflineFollowStore {
             if (follow.builtin()) object.addProperty("builtin", true);
             if (follow.useParse()) object.addProperty("useParse", true);
             object.addProperty("subscriptionFingerprint", follow.subscriptionFingerprint());
-            object.addProperty("frequencyHours", follow.frequencyHours());
-            object.addProperty("autoCheck", follow.autoCheck());
             object.addProperty("createdAt", follow.createdAt());
             object.addProperty("lastCheckAt", follow.lastCheckAt());
             object.addProperty("lastSuccessAt", follow.lastSuccessAt());

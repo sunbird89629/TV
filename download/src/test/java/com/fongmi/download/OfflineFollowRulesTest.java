@@ -16,11 +16,10 @@ import java.util.List;
 
 public class OfflineFollowRulesTest {
 
-    private static OfflineFollowStore.Follow follow(int frequencyHours, boolean autoCheck,
-                                                    OfflineFollowStore.Reason error, long lastCheckAt,
+    private static OfflineFollowStore.Follow follow(OfflineFollowStore.Reason error, long lastCheckAt,
                                                     List<OfflineFollowStore.AddedEpisode> added) {
         return new OfflineFollowStore.Follow("group-1", "三体", "site", "vod-1", "line-1",
-                "dbm3u8", "1080P", 0, false, false, "fp", frequencyHours, autoCheck, 1_000L,
+                "dbm3u8", "1080P", 0, false, false, "fp", 1_000L,
                 lastCheckAt, lastCheckAt, error, List.of(new OfflineFollowStore.KnownEpisode("e1", "第1集")),
                 "第2集", added);
     }
@@ -89,42 +88,29 @@ public class OfflineFollowRulesTest {
     }
 
     @Test
-    public void dueCalculationFollowsFrequencyAndAutoSwitch() {
+    public void dueCalculationUsesFixedTwoHourInterval() {
         long hour = 3_600_000L;
         long now = 100 * hour;
-        OfflineFollowStore.Follow fresh = follow(6, true, null, now, List.of());
-        assertFalse(OfflineFollowRules.isDue(fresh, now + 5 * hour));
-        assertTrue(OfflineFollowRules.isDue(fresh, now + 6 * hour));
-
-        OfflineFollowStore.Follow twelve = fresh.withFrequency(12);
-        assertFalse(OfflineFollowRules.isDue(twelve, now + 6 * hour));
-        assertTrue(OfflineFollowRules.isDue(twelve, now + 12 * hour));
-
-        OfflineFollowStore.Follow paused = fresh.withAutoCheck(false);
-        assertFalse(OfflineFollowRules.isDue(paused, now + 24 * hour));
-
-        assertEquals(6, OfflineFollowRules.normalizeFrequency(7));
-        assertEquals(24, OfflineFollowRules.normalizeFrequency(24));
-        assertEquals(now + 6 * hour, OfflineFollowRules.nextCheckAt(fresh));
+        OfflineFollowStore.Follow fresh = follow(null, now, List.of());
+        assertEquals(2, OfflineFollowRules.CHECK_INTERVAL_HOURS);
+        assertFalse(OfflineFollowRules.isDue(fresh, now + hour));
+        assertTrue(OfflineFollowRules.isDue(fresh, now + 2 * hour));
+        assertEquals(now + 2 * hour, OfflineFollowRules.nextCheckAt(fresh));
+        assertTrue(OfflineFollowRules.isDue(follow(null, 0, List.of()), now));
     }
 
     @Test
-    public void statusCoversPausedFailedDownloadingAndLatest() {
+    public void statusCoversFailedDownloadingAndLatest() {
         long now = 10_000L;
         List<OfflineFollowStore.AddedEpisode> added = List.of(
                 new OfflineFollowStore.AddedEpisode("t1", "第3集"));
 
-        Status paused = OfflineFollowRules.status(
-                follow(6, false, null, now, added), List.of());
-        assertEquals(Kind.PAUSED, paused.kind());
-        assertEquals("第2集", paused.episodeName());
-
         Status failed = OfflineFollowRules.status(
-                follow(6, true, OfflineFollowStore.Reason.NETWORK, now, added), List.of());
+                follow(OfflineFollowStore.Reason.NETWORK, now, added), List.of());
         assertEquals(Kind.FAILED, failed.kind());
 
         Status downloading = OfflineFollowRules.status(
-                follow(6, true, null, now, added),
+                follow(null, now, added),
                 List.of(new AddedState("t1", "第3集", DownloadState.ACTIVE, 42.4f)));
         assertEquals(Kind.DOWNLOADING, downloading.kind());
         assertEquals("第3集", downloading.episodeName());
@@ -132,26 +118,26 @@ public class OfflineFollowRulesTest {
         assertTrue(downloading.newTag());
 
         Status pending = OfflineFollowRules.status(
-                follow(6, true, null, now, added),
+                follow(null, now, added),
                 List.of(new AddedState("t1", "第3集", DownloadState.PENDING, 0f)));
         assertEquals(Kind.DOWNLOADING, pending.kind());
         assertEquals(0, pending.percent());
 
         Status completed = OfflineFollowRules.status(
-                follow(6, true, null, now, added),
+                follow(null, now, added),
                 List.of(new AddedState("t1", "第3集", DownloadState.COMPLETED, 100f)));
         assertEquals(Kind.UP_TO_DATE, completed.kind());
         assertEquals("第3集", completed.lastAddedName());
         assertFalse(completed.newTag());
 
         Status plain = OfflineFollowRules.status(
-                follow(6, true, null, now, List.of()), List.of());
+                follow(null, now, List.of()), List.of());
         assertEquals(Kind.UP_TO_DATE, plain.kind());
         assertEquals("第2集", plain.episodeName());
         assertEquals(null, plain.lastAddedName());
 
         Status downloadFailed = OfflineFollowRules.status(
-                follow(6, true, null, now, added),
+                follow(null, now, added),
                 List.of(new AddedState("t1", "第3集", DownloadState.FAILED, 0f)));
         assertEquals(Kind.DOWNLOAD_FAILED, downloadFailed.kind());
         assertEquals("第3集", downloadFailed.episodeName());

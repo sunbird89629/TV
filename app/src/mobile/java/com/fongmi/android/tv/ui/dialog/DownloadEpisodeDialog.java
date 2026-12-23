@@ -1,7 +1,6 @@
 package com.fongmi.android.tv.ui.dialog;
 
 import android.app.Dialog;
-import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
@@ -18,7 +17,6 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.widget.AppCompatImageView;
-import androidx.core.content.ContextCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.FragmentActivity;
@@ -30,10 +28,6 @@ import com.fongmi.android.tv.download.SeriesDownloadSelection;
 import com.fongmi.android.tv.playback.vod.VodPlaybackController.SeriesDownloadSnapshot;
 import com.fongmi.android.tv.utils.ResUtil;
 import com.fongmi.download.DownloadTarget;
-import com.fongmi.download.FollowEnableDialog;
-import com.fongmi.download.FollowManageDialog;
-import com.fongmi.download.OfflineFollowCandidate;
-import com.fongmi.download.OfflineFollowStore;
 import com.fongmi.download.OfflineSelectionRules;
 import com.fongmi.download.OfflineSeriesDownloads;
 import com.google.android.flexbox.FlexboxLayout;
@@ -111,7 +105,6 @@ public class DownloadEpisodeDialog extends BaseBottomSheetDialog {
     private MaterialTextView previewNote;
     private MaterialButton btnCancel;
     private MaterialButton btnConfirm;
-    private MaterialButton followPill;
 
     public static void show(@NonNull FragmentActivity activity, @NonNull SeriesDownloadSnapshot snapshot,
                             int currentIndex, @NonNull OnSubmitListener listener) {
@@ -197,7 +190,6 @@ public class DownloadEpisodeDialog extends BaseBottomSheetDialog {
         previewNote = root.findViewById(R.id.preview_note);
         btnCancel = root.findViewById(R.id.btn_cancel);
         btnConfirm = root.findViewById(R.id.btn_confirm);
-        followPill = root.findViewById(R.id.follow_pill);
 
         String title = snapshot.title() == null ? "" : snapshot.title();
         String line = snapshot.lineLabel() == null || snapshot.lineLabel().isEmpty()
@@ -212,56 +204,10 @@ public class DownloadEpisodeDialog extends BaseBottomSheetDialog {
             return insets;
         });
         ViewCompat.requestApplyInsets(root);
-        updateFollowPill();
-    }
-
-    private void updateFollowPill() {
-        if (followPill == null || root == null) return;
-        OfflineFollowCandidate candidate = SeriesDownloadSelection.followCandidate(snapshot);
-        if (candidate == null || candidate.episodes().size() < 2) {
-            followPill.setVisibility(View.GONE);
-            return;
-        }
-        String groupId = candidate.groupId();
-        boolean following = false;
-        try {
-            following = groupId != null
-                    && new OfflineFollowStore(requireContext().getApplicationContext()).find(groupId) != null;
-        } catch (RuntimeException ignored) {
-            // Treat as not following.
-        }
-        int black = ContextCompat.getColor(requireContext(), R.color.dlg_black);
-        int white = ContextCompat.getColor(requireContext(), R.color.dlg_white);
-        int track = ContextCompat.getColor(requireContext(), R.color.dlg_track);
-        followPill.setVisibility(View.VISIBLE);
-        followPill.setText(following ? R.string.offline_following_pill : R.string.offline_follow_pill);
-        followPill.setBackgroundTintList(ColorStateList.valueOf(following ? black : track));
-        followPill.setTextColor(following ? white : black);
-        followPill.setIconTint(ColorStateList.valueOf(following ? white : black));
-    }
-
-    private void openFollowFromSheet() {
-        if (!isAdded()) return;
-        OfflineFollowCandidate candidate = SeriesDownloadSelection.followCandidate(snapshot);
-        if (candidate == null || candidate.episodes().size() < 2) return;
-        String groupId = candidate.groupId();
-        if (groupId == null) return;
-        boolean following = false;
-        try {
-            following = new OfflineFollowStore(requireContext().getApplicationContext()).find(groupId) != null;
-        } catch (RuntimeException ignored) {
-            // Treat as not following.
-        }
-        FragmentActivity activity = getActivity();
-        dismissAllowingStateLoss();
-        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
-        if (following) FollowManageDialog.show(activity, groupId, null);
-        else FollowEnableDialog.show(activity, candidate, null);
     }
 
     @Override
     protected void initEvent() {
-        followPill.setOnClickListener(view -> openFollowFromSheet());
         modeAll.setOnClickListener(v -> setMode(MODE_ALL));
         modeSingle.setOnClickListener(v -> setMode(MODE_SINGLE));
         modeRange.setOnClickListener(v -> setMode(MODE_RANGE));

@@ -2,6 +2,7 @@ package com.fongmi.download;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -43,15 +44,18 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
     private final Handler main = new Handler(Looper.getMainLooper());
     private final java.util.concurrent.ExecutorService reader = java.util.concurrent.Executors.newSingleThreadExecutor();
     private final OfflineSeriesStore.Listener seriesListener = this::reload;
+    private final OfflineFollowStore.Listener followListener = this::render;
 
     private OfflineDownloads downloads;
     private OfflineSeriesStore series;
+    private OfflineFollowStore followStore;
     private String groupId;
     private ListView list;
     private TextView titleView;
     private TextView metaView;
     private TextView stateView;
     private TextView countView;
+    private MaterialButton seriesFollowButton;
     private MaterialButton pauseButton;
     private MaterialButton playAllButton;
     private MaterialButton retryButton;
@@ -83,6 +87,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         metaView = findViewById(R.id.series_meta);
         stateView = findViewById(R.id.series_state);
         countView = findViewById(R.id.series_count);
+        seriesFollowButton = findViewById(R.id.series_follow);
         pauseButton = findViewById(R.id.series_pause);
         playAllButton = findViewById(R.id.series_play_all);
         retryButton = findViewById(R.id.series_retry);
@@ -101,6 +106,12 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         } catch (RuntimeException ignored) {
             downloads = null;
         }
+        try {
+            followStore = new OfflineFollowStore(this);
+        } catch (RuntimeException ignored) {
+            followStore = null;
+        }
+        seriesFollowButton.setOnClickListener(view -> onFollowClick());
         retryButton.setOnClickListener(view -> retryEpisodes(groupId, retryIds()));
         restoreButton.setOnClickListener(view -> retryEpisodes(groupId, restoreIds()));
         deleteButton.setOnClickListener(view -> confirmDeleteGroup());
@@ -114,6 +125,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         visible = true;
         refreshPending = false;
         if (series != null) series.addListener(seriesListener);
+        if (followStore != null) followStore.addListener(followListener);
         if (downloads != null) downloads.manager().addListener(this);
         reload();
     }
@@ -122,6 +134,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
     protected void onStop() {
         visible = false;
         if (downloads != null) downloads.manager().removeListener(this);
+        if (followStore != null) followStore.removeListener(followListener);
         if (series != null) series.removeListener(seriesListener);
         super.onStop();
     }
@@ -206,7 +219,49 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         stateView.setText(stateLine(stats));
         countView.setText(count);
         bindGroupActions(stats);
+        refreshFollowPill(stats);
         adapter.submit(episodes, group, stats);
+    }
+
+    private void refreshFollowPill(GroupStats stats) {
+        OfflineFollowCandidate candidate = OfflineSeriesDownloads.followCandidate(this, groupId);
+        boolean allDone = stats.total > 0 && stats.completed >= stats.total;
+        if (seriesFollowButton == null || candidate == null || candidate.episodes().size() < 2 || allDone) {
+            if (seriesFollowButton != null) seriesFollowButton.setVisibility(View.GONE);
+            return;
+        }
+        String followId = candidate.groupId();
+        boolean following = false;
+        try {
+            following = followId != null && followStore != null && followStore.find(followId) != null;
+        } catch (RuntimeException ignored) {
+            // Treat as not following.
+        }
+        int black = ContextCompat.getColor(this, R.color.offline_black);
+        int white = ContextCompat.getColor(this, R.color.offline_white);
+        int track = ContextCompat.getColor(this, R.color.offline_track);
+        seriesFollowButton.setVisibility(View.VISIBLE);
+        seriesFollowButton.setText(following
+                ? R.string.offline_follow_series_following_pill
+                : R.string.offline_follow_series_pill);
+        seriesFollowButton.setBackgroundTintList(ColorStateList.valueOf(following ? black : track));
+        seriesFollowButton.setTextColor(following ? white : black);
+        seriesFollowButton.setIconTint(ColorStateList.valueOf(following ? white : black));
+    }
+
+    private void onFollowClick() {
+        OfflineFollowCandidate candidate = OfflineSeriesDownloads.followCandidate(this, groupId);
+        if (candidate == null || candidate.episodes().size() < 2) return;
+        String followId = candidate.groupId();
+        if (followId == null) return;
+        boolean following = false;
+        try {
+            following = followStore != null && followStore.find(followId) != null;
+        } catch (RuntimeException ignored) {
+            // Treat as not following.
+        }
+        if (following) FollowManageDialog.show(this, followId, this::render);
+        else FollowEnableDialog.show(this, candidate, this::render);
     }
 
     private void bindGroupActions(GroupStats stats) {

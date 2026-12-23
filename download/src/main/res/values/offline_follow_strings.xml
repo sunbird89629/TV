@@ -1,16 +1,11 @@
 <resources>
     <string name="offline_follow_title">Follow</string>
     <string name="offline_follow_following">Following</string>
-    <string name="offline_follow_paused">Paused</string>
     <string name="offline_follow_subtitle">%1$s · Up to %2$s · Line %3$s</string>
     <string name="offline_follow_auto_download_title">Auto-download new episodes</string>
     <string name="offline_follow_auto_download_desc">Up to %1$s; new episodes will download from %2$s</string>
     <string name="offline_follow_auto_download_desc_generic">Up to %1$s; future new episodes will download automatically</string>
     <string name="offline_follow_next_episode">Episode %1$d</string>
-    <string name="offline_follow_frequency_label">Check frequency</string>
-    <string name="offline_follow_freq_6h">Every 6 h</string>
-    <string name="offline_follow_freq_12h">Every 12 h</string>
-    <string name="offline_follow_freq_24h">Daily</string>
     <string name="offline_follow_wifi_hint">Automatic downloads follow the Wi-Fi-only download setting</string>
     <string name="offline_follow_cancel">Cancel</string>
     <string name="offline_follow_enable_confirm">Start following</string>
@@ -21,12 +16,9 @@
     <string name="offline_follow_status_downloading">Up to %1$s · Downloading %2$s · %3$d%%</string>
     <string name="offline_follow_status_failed">Check failed · Tap to retry</string>
     <string name="offline_follow_status_download_failed">%1$s failed to download · Open Downloads</string>
-    <string name="offline_follow_status_paused">Auto check paused · Up to %1$s</string>
-    <string name="offline_follow_manage_meta_next">Last checked: %1$s · Next in about %2$s</string>
-    <string name="offline_follow_manage_meta_auto_off">Auto check is off · Check now manually</string>
+    <string name="offline_follow_manage_meta">Last checked: %1$s</string>
     <string name="offline_follow_manage_meta_failed">Last success: %1$s</string>
     <string name="offline_follow_never_checked">never</string>
-    <string name="offline_follow_auto_check">Auto check</string>
     <string name="offline_follow_check_now">Check now</string>
     <string name="offline_follow_checking">Checking…</string>
     <string name="offline_follow_cancel_follow">Cancel follow</string>
@@ -42,13 +34,12 @@
     <string name="offline_follow_row_downloading">Downloading %1$s · %2$d%%</string>
     <string name="offline_follow_row_latest_added">Downloaded %1$s · Up to date</string>
     <string name="offline_follow_row_latest_plain">Up to date</string>
-    <string name="offline_follow_row_paused">Auto check paused · Up to %1$s</string>
     <string name="offline_follow_row_failed">Check failed · Tap to retry</string>
     <string name="offline_follow_row_download_failed">%1$s failed to download · Open Downloads</string>
     <string name="offline_follow_row_tag_new">New</string>
-    <string name="offline_follow_row_meta">%1$s · checked %2$s</string>
-    <string name="offline_follow_row_meta_last_success">%1$s · last success %2$s</string>
-    <string name="offline_follow_list_footer">Followed series are checked on their own schedule and new episodes download automatically.\nAutomatic downloads follow the Wi-Fi-only download setting.</string>
+    <string name="offline_follow_row_meta">checked %1$s</string>
+    <string name="offline_follow_row_meta_last_success">last success %1$s</string>
+    <string name="offline_follow_list_footer">Followed series are checked periodically and new episodes download automatically.\nAutomatic downloads follow the Wi-Fi-only download setting.</string>
     <string name="offline_follow_list_empty_title">No followed series yet</string>
     <string name="offline_follow_list_empty_hint">Tap “Follow” on a series playback page to download new episodes automatically.</string>
     <string name="offline_follow_list_empty_browse">Browse</string>
@@ -61,10 +52,12 @@
     <string name="offline_follow_entry_summary_latest">%1$d series · Up to date</string>
     <string name="offline_follow_entry_summary_empty">No followed series</string>
     <string name="offline_follow_tag">Following</string>
+    <string name="offline_follow_series_pill">Follow</string>
+    <string name="offline_follow_series_following_pill">Following</string>
     <string name="offline_follow_auto_download_status">Auto-downloading</string>
     <string name="offline_follow_settings_section">Following</string>
     <string name="offline_follow_settings_auto">Auto-check followed updates</string>
-    <string name="offline_follow_settings_hint">Checks each series on its own schedule and downloads new episodes automatically</string>
+    <string name="offline_follow_settings_hint">Checks followed series periodically and downloads new episodes automatically</string>
     <string name="offline_follow_default_line">Default line</string>
     <string name="offline_follow_default_quality">Default quality</string>
     <string name="offline_follow_unknown_title">Series</string>
@@ -73,6 +66,4 @@
     <string name="offline_follow_time_hours">%1$d h ago</string>
     <string name="offline_follow_time_yesterday">yesterday %1$s</string>
     <string name="offline_follow_time_date">%1$d/%2$d %3$s</string>
-    <string name="offline_follow_next_minutes">%1$d min</string>
-    <string name="offline_follow_next_hours">%1$d h</string>
 </resources>
