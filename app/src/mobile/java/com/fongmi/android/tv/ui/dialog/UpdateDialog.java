@@ -1,20 +1,32 @@
 package com.fongmi.android.tv.ui.dialog;
 
+import android.app.Dialog;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
-import android.widget.Button;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.widget.FrameLayout;
 
-import androidx.appcompat.app.AlertDialog;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.fragment.app.FragmentActivity;
 import androidx.viewbinding.ViewBinding;
 
 import com.fongmi.android.tv.R;
 import com.fongmi.android.tv.Updater;
 import com.fongmi.android.tv.databinding.DialogUpdateBinding;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.bottomsheet.BottomSheetDialog;
 
 import java.text.NumberFormat;
 
-public class UpdateDialog extends BaseAlertDialog {
+public class UpdateDialog extends BaseBottomSheetDialog {
 
     public static final String TAG = "update";
 
@@ -41,27 +53,48 @@ public class UpdateDialog extends BaseAlertDialog {
         return this;
     }
 
+    @NonNull
     @Override
-    protected ViewBinding getBinding() {
-        return binding = DialogUpdateBinding.inflate(getLayoutInflater());
-    }
-
-    @Override
-    protected MaterialAlertDialogBuilder getBuilder() {
-        return builder().setTitle(requireArguments().getString("title")).setView(getBinding().getRoot()).setPositiveButton(R.string.update_confirm, null).setNegativeButton(R.string.dialog_negative, null).setCancelable(false);
+    protected ViewBinding getBinding(@NonNull LayoutInflater inflater, @Nullable ViewGroup container) {
+        return binding = DialogUpdateBinding.inflate(inflater, container, false);
     }
 
     @Override
     protected void initView() {
-        binding.desc.setText(requireArguments().getString("desc"));
+        binding.updateTitle.setText(requireArguments().getString("title"));
+        binding.updateDesc.setText(requireArguments().getString("desc"));
+        int baseBottom = binding.getRoot().getPaddingBottom();
+        ViewCompat.setOnApplyWindowInsetsListener(binding.getRoot(), (view, insets) -> {
+            int bottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
+            view.setPadding(view.getPaddingLeft(), view.getPaddingTop(), view.getPaddingRight(), baseBottom + bottom);
+            return insets;
+        });
+        ViewCompat.requestApplyInsets(binding.getRoot());
+    }
+
+    @Override
+    protected void initEvent() {
+        binding.updateCancel.setOnClickListener(Updater.get()::onCancel);
+        binding.updateConfirm.setOnClickListener(Updater.get()::onConfirm);
     }
 
     @Override
     public void onStart() {
         super.onStart();
-        AlertDialog dialog = (AlertDialog) requireDialog();
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(Updater.get()::onCancel);
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(Updater.get()::onConfirm);
+        Dialog dialog = getDialog();
+        if (dialog instanceof BottomSheetDialog sheetDialog) {
+            Window window = sheetDialog.getWindow();
+            if (window != null) window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            FrameLayout sheet = sheetDialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+            if (sheet != null) {
+                sheet.setBackgroundResource(R.drawable.dlg_bg_sheet);
+                ViewGroup.LayoutParams params = sheet.getLayoutParams();
+                if (params != null) {
+                    params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                    sheet.setLayoutParams(params);
+                }
+            }
+        }
         Updater.get().attach(this);
     }
 
@@ -78,16 +111,52 @@ public class UpdateDialog extends BaseAlertDialog {
     }
 
     public void setState(boolean downloading, int progress, boolean ready) {
-        AlertDialog dialog = (AlertDialog) getDialog();
-        if (dialog == null) return;
+        if (binding == null) return;
+        boolean paused = !downloading && !ready && Updater.get().isPaused();
         boolean verifying = downloading && (progress < 0 || progress >= 100);
-        String text = getString(ready ? R.string.update_install : R.string.update_confirm);
-        if (Updater.get().isPaused()) text = getString(R.string.transfer_resume);
-        if (downloading) text = verifying ? getString(R.string.update_verifying) : NumberFormat.getPercentInstance().format(progress / 100.0);
-        Button confirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
-        confirm.setText(text);
-        confirm.setContentDescription(downloading && !verifying ? text + " · " + getString(R.string.pause) : text);
-        confirm.setEnabled(!verifying);
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setText(downloading ? R.string.update_background : R.string.dialog_negative);
+        int percent = Math.max(0, Math.min(100, progress));
+        boolean showStatus = downloading || paused || ready;
+        binding.updateStatus.setVisibility(showStatus ? View.VISIBLE : View.GONE);
+        if (showStatus) {
+            if (verifying) {
+                binding.updateStatusText.setText(R.string.update_verifying);
+                binding.updateStatusPercent.setText("");
+                binding.updateProgress.setProgressCompat(100, false);
+                binding.updateProgress.setAlpha(0.45f);
+            } else if (ready) {
+                binding.updateStatusText.setText(R.string.update_verified);
+                binding.updateStatusPercent.setText("");
+                binding.updateProgress.setProgressCompat(100, false);
+                binding.updateProgress.setAlpha(1f);
+            } else if (paused) {
+                binding.updateStatusText.setText(R.string.update_paused);
+                binding.updateStatusPercent.setText(NumberFormat.getPercentInstance().format(percent / 100.0));
+                binding.updateProgress.setProgressCompat(percent, false);
+                binding.updateProgress.setAlpha(1f);
+            } else {
+                binding.updateStatusText.setText(R.string.update_downloading);
+                binding.updateStatusPercent.setText(NumberFormat.getPercentInstance().format(percent / 100.0));
+                binding.updateProgress.setProgressCompat(percent, false);
+                binding.updateProgress.setAlpha(1f);
+            }
+        }
+        int cancelRes = downloading ? R.string.update_background : R.string.dialog_negative;
+        binding.updateCancel.setText(cancelRes);
+        int confirmRes;
+        if (downloading) confirmRes = verifying ? R.string.update_verifying : R.string.update_pause_percent;
+        else if (paused) confirmRes = R.string.transfer_resume;
+        else if (ready) confirmRes = R.string.update_install;
+        else confirmRes = R.string.update_confirm;
+        String confirmText = downloading && !verifying
+                ? getString(R.string.update_pause_percent, percent)
+                : getString(confirmRes);
+        binding.updateConfirm.setText(confirmText);
+        binding.updateConfirm.setContentDescription(downloading && !verifying
+                ? getString(R.string.update_pause_percent, percent) : confirmText);
+        binding.updateConfirm.setEnabled(!verifying);
+        binding.updateConfirm.setBackgroundTintList(ColorStateList.valueOf(ContextCompat.getColor(requireContext(),
+                verifying ? R.color.dlg_track : R.color.dlg_black)));
+        binding.updateConfirm.setTextColor(ContextCompat.getColor(requireContext(),
+                verifying ? R.color.dlg_secondary : R.color.dlg_white));
     }
 }

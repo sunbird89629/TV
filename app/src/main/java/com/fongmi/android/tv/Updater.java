@@ -44,6 +44,7 @@ public class Updater {
     private boolean downloading;
     private boolean paused;
     private boolean modulesChecked;
+    private volatile boolean manualCheck;
     private Map<RuntimeModule, Long> moduleUpdates;
     private int progress;
 
@@ -67,16 +68,17 @@ public class Updater {
             modulesChecked = true;
             Task.execute(this::checkModules);
         }
-        if (force) {
-            Notify.show(R.string.update_check);
-            Setting.putUpdate(true);
-        }
+        if (force) Setting.putUpdate(true);
         if (!Setting.getUpdate()) return;
         if (downloading || paused || ready != null) {
             if (force) show(activity);
             return;
         }
         this.activity = new WeakReference<>(activity);
+        if (force) {
+            Notify.show(R.string.update_check);
+            manualCheck = true;
+        }
         if (checking || dialog.get() != null || activity.getSupportFragmentManager().findFragmentByTag(UpdateDialog.TAG) != null) return;
         checking = true;
         Task.execute(this::checkRelease);
@@ -136,18 +138,27 @@ public class Updater {
         try {
             UpdateChecker.Result result = UpdateChecker.check(App.get(), hostInfo());
             if (result == null) {
-                App.post(() -> checking = false);
+                boolean notifyLatest = manualCheck;
+                App.post(() -> {
+                    checking = false;
+                    manualCheck = false;
+                    if (notifyLatest) Notify.show(R.string.update_latest);
+                });
                 return;
             }
             App.post(() -> onReleaseChecked(result.update(), result.notes(), result.cached()));
         } catch (Exception e) {
             e.printStackTrace();
-            App.post(() -> checking = false);
+            App.post(() -> {
+                checking = false;
+                manualCheck = false;
+            });
         }
     }
 
     private void onReleaseChecked(UpdatePackage update, String desc, File cached) {
         checking = false;
+        manualCheck = false;
         this.update = update;
         this.desc = desc;
         ready = cached;

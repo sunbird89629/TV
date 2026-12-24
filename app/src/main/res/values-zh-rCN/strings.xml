@@ -432,6 +432,10 @@
     <string name="update_install">安装</string>
     <string name="update_ready">更新下载完成，点击以安装。</string>
     <string name="update_interrupted">更新下载已停止</string>
+    <string name="update_paused">已暂停下载</string>
+    <string name="update_verified">更新下载完成 · 校验通过</string>
+    <string name="update_pause_percent">暂停 · %1$d%%</string>
+    <string name="update_latest">已是最新版本</string>
 
     <!-- Crash -->
     <string name="crash_info">发生意外错误\n抱歉给您带来不便</string>

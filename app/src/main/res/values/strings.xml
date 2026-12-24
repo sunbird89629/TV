@@ -433,6 +433,10 @@
     <string name="update_install">Install</string>
     <string name="update_ready">Update downloaded. Tap to install.</string>
     <string name="update_interrupted">Update download stopped</string>
+    <string name="update_paused">Download paused</string>
+    <string name="update_verified">Update downloaded · Verified</string>
+    <string name="update_pause_percent">Pause · %1$d%%</string>
+    <string name="update_latest">Already up to date</string>
 
     <!-- Crash -->
     <string name="crash_info">An unexpected error occurred.\nSorry for the inconvenience.</string>
