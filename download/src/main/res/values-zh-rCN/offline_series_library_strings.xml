@@ -33,4 +33,6 @@
     <string name="series_fail_media_access_denied">服务器拒绝访问媒体</string>
     <string name="series_fail_media_not_found">媒体链接已失效</string>
     <string name="series_fail_media_server_error">服务器返回错误</string>
+    <string name="series_open_online">在线播放</string>
+    <string name="series_online_source_unavailable">原来源不可用，请切回原订阅后重试</string>
 </resources>

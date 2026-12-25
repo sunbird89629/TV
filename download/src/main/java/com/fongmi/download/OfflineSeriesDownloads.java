@@ -1,5 +1,6 @@
 package com.fongmi.download;
 
+import android.app.Activity;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
@@ -839,6 +840,17 @@ public final class OfflineSeriesDownloads {
         return new Batch(groupId, group.title(), subscription, source.siteKey(), source.lineKey(),
                 source.lineLabel(), source.qualityLabel(), source.qualityPosition(), source.builtin(),
                 source.useParse(), episodes);
+    }
+
+    static boolean openOnline(Activity activity, OfflineSeriesStore store, String groupId) {
+        SourceResolver host = OfflineWiring.resolver();
+        Batch batch = host == null ? null : storedBatch(store, groupId, List.of());
+        if (batch == null) return false;
+        for (Episode episode : batch.episodes()) {
+            DownloadTarget target = episode.target();
+            if (groupId.equals(target.getGroupId())) return host.openOnline(activity, target);
+        }
+        return false;
     }
 
     /**

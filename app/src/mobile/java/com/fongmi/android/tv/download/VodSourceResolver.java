@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.download;
 
+import android.app.Activity;
 import android.net.Uri;
 
 import androidx.annotation.Nullable;
@@ -19,6 +20,7 @@ import com.fongmi.android.tv.player.extractor.Source;
 import com.fongmi.android.tv.player.media.PlaySpec;
 import com.fongmi.android.tv.player.parse.ParseRoute;
 import com.fongmi.android.tv.player.parse.TypeOneParse;
+import com.fongmi.android.tv.ui.activity.VideoActivity;
 import com.fongmi.android.tv.utils.ImgUtil;
 import com.fongmi.android.tv.utils.SourceUrl;
 import com.fongmi.download.DownloadPlan;
@@ -73,6 +75,15 @@ public final class VodSourceResolver implements SourceResolver, FollowSource, Of
     @Override
     public boolean matchesSource(OfflineSeriesDownloads.Batch batch, @Nullable Object binding) {
         return Objects.equals(batch.subscriptionUrl(), VodConfig.getUrl()) && binding == bind(batch.siteKey());
+    }
+
+    @Override
+    public boolean openOnline(Activity activity, DownloadTarget target) {
+        String siteKey = target.getSiteKey();
+        if (!target.getSubscriptionKey().equals(VodConfig.getUrl())
+                || (bind(siteKey) == null && !SiteApi.PUSH.equals(siteKey))) return false;
+        VideoActivity.openFromDownloads(activity, siteKey, target.getVodId(), target.getVodName(), target.getLineKey());
+        return true;
     }
 
     @Override

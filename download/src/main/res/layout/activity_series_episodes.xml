@@ -47,6 +47,8 @@
         <FrameLayout
             android:layout_width="64dp"
             android:layout_height="40dp"
+            android:layout_gravity="top"
+            android:layout_marginTop="6dp"
             android:background="@drawable/offline_bg_thumb"
             android:clipToOutline="true">
 
@@ -102,6 +104,28 @@
                 android:maxLines="1"
                 android:textColor="@color/offline_secondary"
                 android:textSize="11sp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/series_open_online"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minHeight="@dimen/offline_touch"
+                android:minWidth="0dp"
+                android:paddingStart="0dp"
+                android:paddingEnd="8dp"
+                android:text="@string/series_open_online"
+                android:textAllCaps="false"
+                android:textColor="@color/offline_black"
+                android:textSize="12sp"
+                android:visibility="gone"
+                app:icon="@drawable/offline_ic_chevron"
+                app:iconGravity="textEnd"
+                app:iconPadding="4dp"
+                app:iconSize="14dp"
+                app:iconTint="@color/offline_secondary" />
 
         </LinearLayout>
 

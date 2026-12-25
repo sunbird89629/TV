@@ -227,6 +227,12 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         activity.startActivity(intent);
     }
 
+    public static void openFromDownloads(Activity activity, String key, String id, String name, String lineKey) {
+        Intent intent = createIntent(activity, key, id, name, null);
+        intent.putExtra("download_line", lineKey);
+        activity.startActivity(intent);
+    }
+
     private static Intent createIntent(Activity activity, String key, Vod item) {
         Intent intent = createIntent(activity, key, item.getId(), item.getName(), item.getPic());
         intent.putExtra("playId", item.getPlayId());
@@ -557,6 +563,15 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     @Override
     public String getVodMark() {
         return getMark();
+    }
+
+    @Override
+    @Nullable
+    public String takeInitialVodLine() {
+        Intent intent = getIntent();
+        String line = intent.getStringExtra("download_line");
+        intent.removeExtra("download_line");
+        return line;
     }
 
     @Override

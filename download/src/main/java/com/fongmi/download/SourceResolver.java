@@ -1,5 +1,7 @@
 package com.fongmi.download;
 
+import android.app.Activity;
+
 import androidx.annotation.Nullable;
 
 /**
@@ -32,6 +34,11 @@ public interface SourceResolver {
      * matches must not be resolved, because its stored line and quality belong to other content.
      */
     boolean matchesSource(OfflineSeriesDownloads.Batch batch, @Nullable Object binding);
+
+    /** Opens a download group's catalogue title in the host player. Called on the main thread. */
+    default boolean openOnline(Activity activity, DownloadTarget target) {
+        return false;
+    }
 
     /**
      * Resolves one snapshotted episode without widening eligibility.

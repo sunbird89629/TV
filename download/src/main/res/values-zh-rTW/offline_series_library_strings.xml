@@ -33,4 +33,6 @@
     <string name="series_fail_media_access_denied">伺服器拒絕存取媒體</string>
     <string name="series_fail_media_not_found">媒體連結已失效</string>
     <string name="series_fail_media_server_error">伺服器回傳錯誤</string>
+    <string name="series_open_online">線上播放</string>
+    <string name="series_online_source_unavailable">原來源無法使用，請切回原訂閱後重試</string>
 </resources>

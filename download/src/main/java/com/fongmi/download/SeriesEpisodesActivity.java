@@ -63,6 +63,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
     private TextView stateView;
     private TextView countView;
     private MaterialButton seriesFollowButton;
+    private MaterialButton onlineButton;
     private MaterialButton pauseButton;
     private MaterialButton playAllButton;
     private MaterialButton watchResumeButton;
@@ -97,6 +98,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         stateView = findViewById(R.id.series_state);
         countView = findViewById(R.id.series_count);
         seriesFollowButton = findViewById(R.id.series_follow);
+        onlineButton = findViewById(R.id.series_open_online);
         pauseButton = findViewById(R.id.series_pause);
         playAllButton = findViewById(R.id.series_play_all);
         watchResumeButton = findViewById(R.id.series_watch_resume);
@@ -123,6 +125,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
             followStore = null;
         }
         seriesFollowButton.setOnClickListener(view -> onFollowClick());
+        onlineButton.setOnClickListener(view -> openOnline());
         retryButton.setOnClickListener(view -> retryEpisodes(groupId, retryIds()));
         restoreButton.setOnClickListener(view -> retryEpisodes(groupId, restoreIds()));
         deleteButton.setOnClickListener(view -> confirmDeleteGroup());
@@ -238,9 +241,18 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         metaView.setText(labels.isEmpty() ? count : getString(R.string.downloads_progress, labels, count));
         stateView.setText(stateLine(stats));
         countView.setText(count);
+        OfflineSeriesStore.GroupSource source = series.source(groupId);
+        onlineButton.setVisibility(source != null && source.source() != null && !source.episodes().isEmpty()
+                ? View.VISIBLE : View.GONE);
         bindGroupActions(group, episodes, stats);
         refreshFollowPill(stats);
         adapter.submit(episodes, group, stats);
+    }
+
+    private void openOnline() {
+        if (!OfflineSeriesDownloads.openOnline(this, series, groupId)) {
+            Toast.makeText(this, R.string.series_online_source_unavailable, Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void bindArtwork() {

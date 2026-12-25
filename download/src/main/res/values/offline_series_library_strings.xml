@@ -33,4 +33,6 @@
     <string name="series_fail_media_access_denied">The server refused access to the media</string>
     <string name="series_fail_media_not_found">The media link no longer exists</string>
     <string name="series_fail_media_server_error">The server returned an error</string>
+    <string name="series_open_online">Play online</string>
+    <string name="series_online_source_unavailable">Original source unavailable. Switch back to the original subscription and try again.</string>
 </resources>

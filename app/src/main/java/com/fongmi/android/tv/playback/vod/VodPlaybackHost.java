@@ -1,5 +1,6 @@
 package com.fongmi.android.tv.playback.vod;
 
+import androidx.annotation.Nullable;
 import androidx.media3.common.MediaMetadata;
 
 import com.fongmi.android.tv.bean.Episode;
@@ -23,6 +24,11 @@ public interface VodPlaybackHost {
     String getVodPic();
 
     String getVodMark();
+
+    @Nullable
+    default String takeInitialVodLine() {
+        return null;
+    }
 
     String getVodPlayId();
 

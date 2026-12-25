@@ -797,12 +797,25 @@ public class VodPlaybackController {
     }
 
     private void restoreDetail(VodPlayRequest activeRequest, History history) {
-        if (!host.getVodPlayId().isEmpty()) requestPlayId(history);
+        String initialLine = host.takeInitialVodLine();
+        if (initialLine != null && !initialLine.isEmpty()) selectInitialLine(initialLine, history);
+        else if (!host.getVodPlayId().isEmpty()) requestPlayId(history);
         else if (restorePlaybackSelection(activeRequest)) publishPlaybackMetadata(state.getEpisode());
         else if (host.getVodMark().isEmpty() && SourceUrl.isResolved(history.getEpisodeUrl())) requestSavedEpisode(history);
         else selectFlag(history.getFlag(), true);
         if (history.isRevSort()) reverseEpisode(true);
         if (state.getPlayingRequest() != null && !host.hasPlaybackSession()) requestSelectedEpisode();
+    }
+
+    private void selectInitialLine(String lineKey, History history) {
+        Flag line = findFlag(Flag.create(lineKey));
+        if (line == null || line.getEpisodes().isEmpty()) {
+            showMissingEpisode(history, R.string.error_original_line_missing);
+            return;
+        }
+        bindFlag(line);
+        Episode episode = findHistoryEpisode(line, history);
+        selectEpisode(episode == null ? line.getEpisodes().get(0) : episode);
     }
 
     private void requestSavedEpisode(History history) {
