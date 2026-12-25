@@ -28,6 +28,17 @@
                 android:contentDescription="@null"
                 android:src="@drawable/offline_ic_film" />
 
+            <ImageButton
+                android:id="@+id/row_play"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_gravity="bottom|end"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/offline_ic_watch_play"
+                android:visibility="gone" />
+
         </FrameLayout>
 
         <com.google.android.material.progressindicator.LinearProgressIndicator
@@ -104,6 +115,17 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:textColor="@color/offline_red"
+            android:textSize="11sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/row_watch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/offline_watch_status"
             android:textSize="11sp"
             android:visibility="gone" />
 

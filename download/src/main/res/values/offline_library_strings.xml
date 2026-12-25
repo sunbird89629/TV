@@ -11,6 +11,12 @@
     <string name="downloads_retry_hint">If the link expires, open the episode and select Download again.</string>
     <string name="downloads_progress">%1$s · %2$s</string>
     <string name="downloads_action_play">Play offline</string>
+    <string name="offline_watch_finished">Watched</string>
+    <string name="offline_watch_progress">Watched %1$s / %2$s</string>
+    <string name="offline_watch_position">Watched %1$s</string>
+    <string name="offline_watch_resume">Continue watching</string>
+    <string name="offline_watch_resume_episode">Resume %1$s</string>
+    <string name="offline_watch_replay">Replay</string>
     <string name="downloads_action_pause">Pause</string>
     <string name="downloads_action_resume">Resume</string>
     <string name="downloads_action_retry">Retry</string>

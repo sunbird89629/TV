@@ -2,7 +2,9 @@ package com.fongmi.download;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -45,6 +47,9 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
     private final java.util.concurrent.ExecutorService reader = java.util.concurrent.Executors.newSingleThreadExecutor();
     private final OfflineSeriesStore.Listener seriesListener = this::reload;
     private final OfflineFollowStore.Listener followListener = this::render;
+    private final SharedPreferences.OnSharedPreferenceChangeListener watchListener = (preferences, id) -> {
+        if (this.visible && this.recordsById.containsKey(id)) render();
+    };
 
     private OfflineDownloads downloads;
     private OfflineSeriesStore series;
@@ -58,9 +63,11 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
     private MaterialButton seriesFollowButton;
     private MaterialButton pauseButton;
     private MaterialButton playAllButton;
+    private MaterialButton watchResumeButton;
     private MaterialButton retryButton;
     private MaterialButton restoreButton;
     private MaterialButton deleteButton;
+    private View deleteSpace;
     private EpisodeAdapter adapter;
     private List<Download> records = Collections.emptyList();
     private Map<String, Download> recordsById = Collections.emptyMap();
@@ -90,9 +97,11 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         seriesFollowButton = findViewById(R.id.series_follow);
         pauseButton = findViewById(R.id.series_pause);
         playAllButton = findViewById(R.id.series_play_all);
+        watchResumeButton = findViewById(R.id.series_watch_resume);
         retryButton = findViewById(R.id.series_retry);
         restoreButton = findViewById(R.id.series_restore);
         deleteButton = findViewById(R.id.series_delete);
+        deleteSpace = findViewById(R.id.series_delete_space);
         list = findViewById(R.id.series_list);
         adapter = new EpisodeAdapter();
         list.setAdapter(adapter);
@@ -126,14 +135,20 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         refreshPending = false;
         if (series != null) series.addListener(seriesListener);
         if (followStore != null) followStore.addListener(followListener);
-        if (downloads != null) downloads.manager().addListener(this);
+        if (downloads != null) {
+            downloads.manager().addListener(this);
+            downloads.watchHistory().addListener(watchListener);
+        }
         reload();
     }
 
     @Override
     protected void onStop() {
         visible = false;
-        if (downloads != null) downloads.manager().removeListener(this);
+        if (downloads != null) {
+            downloads.manager().removeListener(this);
+            downloads.watchHistory().removeListener(watchListener);
+        }
         if (followStore != null) followStore.removeListener(followListener);
         if (series != null) series.removeListener(seriesListener);
         super.onStop();
@@ -218,7 +233,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         metaView.setText(labels.isEmpty() ? count : getString(R.string.downloads_progress, labels, count));
         stateView.setText(stateLine(stats));
         countView.setText(count);
-        bindGroupActions(stats);
+        bindGroupActions(group, episodes, stats);
         refreshFollowPill(stats);
         adapter.submit(episodes, group, stats);
     }
@@ -264,9 +279,32 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         else FollowEnableDialog.show(this, candidate, this::render);
     }
 
-    private void bindGroupActions(GroupStats stats) {
+    private void bindGroupActions(OfflineSeriesStore.Series group,
+                                  List<OfflineSeriesStore.Episode> episodes, GroupStats stats) {
         boolean allDone = stats.total > 0 && stats.completed >= stats.total;
+        OfflineWatchHistory.EpisodeProgress resume = allDone && downloads != null
+                ? downloads.watchHistory().latestEpisode(episodes, this::isPlayable, true) : null;
+        boolean resumable = resume != null;
+        watchResumeButton.setVisibility(resumable ? View.VISIBLE : View.GONE);
+        if (resumable) {
+            String target = resume.episode().id();
+            watchResumeButton.setText(getString(R.string.offline_watch_resume_episode, episodeName(group, resume.episode())));
+            watchResumeButton.setOnClickListener(view -> {
+                if (isPlayable(target)) OfflinePlayerActivity.start(this, target);
+            });
+        } else {
+            watchResumeButton.setOnClickListener(null);
+        }
         playAllButton.setVisibility(allDone ? View.VISIBLE : View.GONE);
+        int black = ContextCompat.getColor(this, R.color.offline_black);
+        int white = ContextCompat.getColor(this, R.color.offline_white);
+        int track = ContextCompat.getColor(this, R.color.offline_track);
+        playAllButton.setBackgroundTintList(ColorStateList.valueOf(resumable ? track : black));
+        playAllButton.setTextColor(resumable ? black : white);
+        playAllButton.setIconResource(resumable ? 0 : R.drawable.offline_ic_play);
+        deleteSpace.setVisibility(resumable ? View.VISIBLE : View.GONE);
+        deleteButton.setBackgroundTintList(ColorStateList.valueOf(resumable ? Color.TRANSPARENT : track));
+        deleteButton.setIconResource(resumable ? R.drawable.offline_ic_trash : 0);
         GroupAction action = groupAction(stats);
         if (allDone || action == GroupAction.NONE) {
             pauseButton.setVisibility(View.GONE);
@@ -279,6 +317,11 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         restoreButton.setVisibility(stats.restorable > 0 && !stats.groupPaused && !stats.preparing
                 ? View.VISIBLE : View.GONE);
         deleteButton.setVisibility(View.VISIBLE);
+    }
+
+    private boolean isPlayable(String id) {
+        Download record = recordFor(id);
+        return record != null && record.state == Download.STATE_COMPLETED;
     }
 
     private void playFirstCompleted() {
@@ -724,6 +767,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
             TextView number = row.findViewById(R.id.episode_number);
             TextView title = row.findViewById(R.id.episode_title);
             TextView status = row.findViewById(R.id.episode_status);
+            TextView watch = row.findViewById(R.id.episode_watch);
             LinearProgressIndicator progress = row.findViewById(R.id.episode_progress);
             ImageView action = row.findViewById(R.id.episode_action);
             ImageView delete = row.findViewById(R.id.episode_delete);
@@ -736,6 +780,11 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
             title.setText(episodeName(group, episode));
             CharSequence label = episodeLabel(episode, record, stats.groupPaused, stats.preparing);
             status.setText(join(label, record == null ? null : sizeText(record)));
+            boolean playable = record != null && record.state == Download.STATE_COMPLETED;
+            OfflineWatchHistory.Progress watched = playable && downloads != null
+                    ? downloads.watchHistory().get(episode.id()) : null;
+            watch.setVisibility(watched != null ? View.VISIBLE : View.GONE);
+            watch.setText(watched == null ? null : watched.label(SeriesEpisodesActivity.this));
 
             boolean showProgress = record != null && record.state != Download.STATE_COMPLETED
                     && record.getPercentDownloaded() != C.PERCENTAGE_UNSET
@@ -755,7 +804,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
             } else {
                 action.setVisibility(View.VISIBLE);
                 action.setImageResource(episodeAction.icon);
-                action.setContentDescription(getString(episodeAction.label));
+                action.setContentDescription(getString(watched == null ? episodeAction.label : watched.playLabel()));
                 action.setOnClickListener(view -> onEpisodeAction(episodeAction, episode.id()));
             }
 
@@ -764,7 +813,6 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
             delete.setVisibility(deletable ? View.VISIBLE : View.GONE);
             delete.setOnClickListener(deletable ? view -> confirmDeleteEpisode(episode, record) : null);
 
-            boolean playable = record != null && record.state == Download.STATE_COMPLETED;
             row.setClickable(playable);
             row.setFocusable(playable);
             row.setOnClickListener(playable

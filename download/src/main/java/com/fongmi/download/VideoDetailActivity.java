@@ -2,6 +2,7 @@ package com.fongmi.download;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.text.format.Formatter;
 import android.view.View;
@@ -31,12 +32,16 @@ public final class VideoDetailActivity extends AppCompatActivity implements Down
     private TextView titleView;
     private TextView metaView;
     private TextView sizeView;
+    private TextView watchView;
     private TextView infoSize;
     private TextView infoStatus;
     private LinearProgressIndicator progress;
     private MaterialButton actionButton;
     private MaterialButton deleteButton;
     private boolean visible;
+    private final SharedPreferences.OnSharedPreferenceChangeListener watchListener = (preferences, id) -> {
+        if (id != null && id.equals(downloadId)) refresh();
+    };
 
     public static void start(Context context, String id) {
         context.startActivity(new Intent(context, VideoDetailActivity.class)
@@ -56,6 +61,7 @@ public final class VideoDetailActivity extends AppCompatActivity implements Down
         titleView = findViewById(R.id.video_title);
         metaView = findViewById(R.id.video_meta);
         sizeView = findViewById(R.id.video_size);
+        watchView = findViewById(R.id.video_watch);
         infoSize = findViewById(R.id.video_info_size);
         infoStatus = findViewById(R.id.video_info_status);
         progress = findViewById(R.id.video_progress);
@@ -74,14 +80,20 @@ public final class VideoDetailActivity extends AppCompatActivity implements Down
     protected void onStart() {
         super.onStart();
         visible = true;
-        if (downloads != null) downloads.manager().addListener(this);
+        if (downloads != null) {
+            downloads.manager().addListener(this);
+            downloads.watchHistory().addListener(watchListener);
+        }
         refresh();
     }
 
     @Override
     protected void onStop() {
         visible = false;
-        if (downloads != null) downloads.manager().removeListener(this);
+        if (downloads != null) {
+            downloads.manager().removeListener(this);
+            downloads.watchHistory().removeListener(watchListener);
+        }
         super.onStop();
     }
 
@@ -130,6 +142,10 @@ public final class VideoDetailActivity extends AppCompatActivity implements Down
         sizeView.setText(size == null ? "" : size);
         infoSize.setText(size == null ? "" : size);
         infoStatus.setText(state);
+        OfflineWatchHistory.Progress watched = record.state == Download.STATE_COMPLETED && downloads != null
+                ? downloads.watchHistory().get(record.request.id) : null;
+        watchView.setVisibility(watched == null ? View.GONE : View.VISIBLE);
+        watchView.setText(watched == null ? null : watched.label(this));
 
         float value = record.getPercentDownloaded();
         boolean known = value != C.PERCENTAGE_UNSET;
@@ -139,7 +155,7 @@ public final class VideoDetailActivity extends AppCompatActivity implements Down
         switch (record.state) {
             case Download.STATE_COMPLETED -> {
                 actionButton.setVisibility(View.VISIBLE);
-                actionButton.setText(R.string.downloads_video_play);
+                actionButton.setText(watched == null ? R.string.downloads_video_play : watched.playLabel());
                 actionButton.setEnabled(true);
             }
             case Download.STATE_STOPPED -> {

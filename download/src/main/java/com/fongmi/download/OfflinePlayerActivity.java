@@ -54,7 +54,6 @@ import com.google.common.util.concurrent.ListenableFuture;
 
 import java.io.IOException;
 import java.util.LinkedHashMap;
-import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -69,6 +68,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     private static final String PREVIOUS_ORIENTATION = "previous_orientation";
     private static final String CURRENT_ID = "current_id";
     private static final String SPEED = "speed";
+    private static final String RESUME_OFFLINE = "resume_offline";
 
     private static final long CONTROLS_HIDE_DELAY_MS = 5000L;
     private static final long ADJUST_HIDE_DELAY_MS = 800L;
@@ -144,6 +144,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     private Player.Listener activeListener;
     private int controllerGeneration;
     private boolean pendingPlayCommand;
+    private boolean resumeSavedPosition;
     private long position;
     private long durationMs;
     private long bufferedMs;
@@ -224,9 +225,11 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
             previousOrientation = state.getInt(PREVIOUS_ORIENTATION, ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
             currentSpeed = normalizeSpeed(state.getFloat(SPEED, 1f));
             pendingPlayCommand = currentId != null;
+            resumeSavedPosition = state.getBoolean(RESUME_OFFLINE);
         } else {
             currentId = getIntent().getStringExtra(EXTRA_ID);
             pendingPlayCommand = currentId != null;
+            resumeSavedPosition = pendingPlayCommand;
         }
         gestureLayer.setListener(this);
         updateSpeedSelection();
@@ -532,7 +535,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         connected.addListener(activeListener);
         if (pendingPlayCommand && currentId != null) {
             pendingPlayCommand = false;
-            sendPlayCommand(currentId, position, playWhenReady, currentSpeed);
+            sendPendingPlayCommand();
             syncSpeedFromController(connected);
             showControls();
             return;
@@ -667,11 +670,17 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         if (player == null || id == null) return;
         Bundle args = new Bundle();
         args.putString(OfflinePlaybackService.ARG_ID, id);
-        args.putLong(OfflinePlaybackService.ARG_POSITION, Math.max(0L, startPosition));
+        args.putLong(OfflinePlaybackService.ARG_POSITION, startPosition);
         args.putBoolean(OfflinePlaybackService.ARG_AUTOPLAY, autoPlay);
         args.putFloat(OfflinePlaybackService.ARG_SPEED, speed);
         player.sendCustomCommand(
                 new SessionCommand(OfflinePlaybackService.COMMAND_PLAY_ACTION, Bundle.EMPTY), args);
+    }
+
+    private void sendPendingPlayCommand() {
+        long start = resumeSavedPosition ? OfflinePlaybackService.RESUME_SAVED : position;
+        resumeSavedPosition = false;
+        sendPlayCommand(currentId, start, playWhenReady, currentSpeed);
     }
 
     private void releaseController() {
@@ -687,16 +696,6 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         playerView.setPlayer(null);
         player.release();
         player = null;
-    }
-
-    private int findPlaylistIndex(@Nullable String id) {
-        if (player == null || id == null) return -1;
-        int count = player.getMediaItemCount();
-        for (int i = 0; i < count; i++) {
-            MediaItem item = player.getMediaItemAt(i);
-            if (item != null && id.equals(item.mediaId)) return i;
-        }
-        return -1;
     }
 
     private void applyQueueUi() {
@@ -792,12 +791,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     }
 
     private static String formatTime(long ms) {
-        long totalSeconds = Math.max(0, ms) / 1000L;
-        long hours = totalSeconds / 3600L;
-        long minutes = (totalSeconds % 3600L) / 60L;
-        long seconds = totalSeconds % 60L;
-        if (hours > 0) return String.format(Locale.US, "%d:%02d:%02d", hours, minutes, seconds);
-        return String.format(Locale.US, "%02d:%02d", minutes, seconds);
+        return OfflineWatchHistory.formatTime(ms);
     }
 
     private void togglePlayback() {
@@ -940,8 +934,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
             closeEpisodes();
             return;
         }
-        int playlistIndex = findPlaylistIndex(entry.id);
-        if (playlistIndex < 0) return;
+        if (player == null) return;
         gestureLayer.cancelAll();
         hideAdjustFeedbackNow();
         seekFeedback.hideNow();
@@ -952,8 +945,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         dragging = false;
         ended = false;
         updateAdjustEnabled();
-        player.seekTo(playlistIndex, 0);
-        player.setPlayWhenReady(true);
+        sendPlayCommand(entry.id, OfflinePlaybackService.RESUME_SAVED, true, currentSpeed);
         updateControlsVisibility();
     }
 
@@ -1211,6 +1203,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         state.putBoolean(FULLSCREEN_PORTRAIT, fullscreenPortrait);
         state.putInt(PREVIOUS_ORIENTATION, previousOrientation);
         state.putFloat(SPEED, currentSpeed);
+        state.putBoolean(RESUME_OFFLINE, resumeSavedPosition);
         super.onSaveInstanceState(state);
     }
 
@@ -1237,6 +1230,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         String requested = intent.getStringExtra(EXTRA_ID);
         if (requested == null) return;
         currentId = requested;
+        resumeSavedPosition = true;
         position = 0;
         playWhenReady = true;
         ended = false;
@@ -1249,7 +1243,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         queue = null;
         loadRecord(currentId, position, playWhenReady);
         if (player != null) {
-            sendPlayCommand(currentId, position, playWhenReady, currentSpeed);
+            sendPendingPlayCommand();
         } else {
             pendingPlayCommand = true;
         }
@@ -1265,6 +1259,9 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         hideAdjustFeedbackNow();
         seekFeedback.hideNow();
         savePosition();
+        if (player != null) {
+            player.sendCustomCommand(new SessionCommand(OfflinePlaybackService.COMMAND_SAVE_ACTION, Bundle.EMPTY), Bundle.EMPTY);
+        }
         releaseController();
         super.onStop();
     }

@@ -2,6 +2,7 @@ package com.fongmi.download;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -12,7 +13,6 @@ import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
-import android.widget.ImageView;
 import android.widget.ListView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -67,6 +67,9 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
     private RowAdapter adapter;
     private Set<String> followedGroups = Collections.emptySet();
     private final OfflineFollowStore.Listener followListener = this::reload;
+    private final SharedPreferences.OnSharedPreferenceChangeListener watchListener = (preferences, id) -> {
+        if (this.visible && this.adapter != null) this.adapter.notifyDataSetChanged();
+    };
 
     private List<Download> records = Collections.emptyList();
     private Map<String, Download> recordsById = Collections.emptyMap();
@@ -132,6 +135,7 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
         OfflineFollowScheduler.sync(this);
         if (downloads != null) {
             downloads.manager().addListener(this);
+            downloads.watchHistory().addListener(watchListener);
             reload();
         } else {
             renderRows();
@@ -144,7 +148,10 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
     protected void onStop() {
         visible = false;
         main.removeCallbacks(ticker);
-        if (downloads != null) downloads.manager().removeListener(this);
+        if (downloads != null) {
+            downloads.manager().removeListener(this);
+            downloads.watchHistory().removeListener(watchListener);
+        }
         if (series != null) series.removeListener(seriesListener);
         if (followStore != null) followStore.removeListener(followListener);
         super.onStop();
@@ -250,7 +257,8 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
             (row.stats().hasWork() ? pending : finished).add(row);
         }
         for (Download record : records) {
-            if (record.request == null || groupedIds.contains(record.request.id)) continue;
+            if (record.request == null || groupedIds.contains(record.request.id)
+                    || (downloads != null && downloads.isRemoved(record.request.id))) continue;
             CardRow row = new RecordRow(record);
             if (record.state == Download.STATE_COMPLETED) finished.add(row);
             else pending.add(row);
@@ -396,6 +404,12 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
             if (record == null || record.state != Download.STATE_COMPLETED) return false;
         }
         return any;
+    }
+
+    private boolean canPlay(String id) {
+        Download record = recordsById.get(id);
+        return record != null && record.state == Download.STATE_COMPLETED
+                && downloads != null && !downloads.isRemoved(id);
     }
 
     private List<OfflineSeriesStore.Episode> visibleEpisodes(OfflineSeriesStore.Series group) {
@@ -733,7 +747,6 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
             TextView meta = row.findViewById(R.id.row_meta);
             TextView warning = row.findViewById(R.id.row_warning);
             LinearProgressIndicator progress = row.findViewById(R.id.row_progress);
-            ImageView icon = row.findViewById(R.id.row_icon);
 
             String name = group.title();
             title.setText(name == null || name.trim().isEmpty()
@@ -761,7 +774,28 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
             progress.setProgressCompat(percent, false);
             progress.setIndicatorColor(ContextCompat.getColor(DownloadListActivity.this,
                     stats.groupPaused ? R.color.offline_secondary : R.color.offline_red));
-            icon.setImageResource(complete ? R.drawable.offline_ic_play : R.drawable.offline_ic_film);
+            String playId = null;
+            CharSequence watchText = null;
+            OfflineWatchHistory.Progress watched = null;
+            if (complete && downloads != null) {
+                List<OfflineSeriesStore.Episode> episodes = visibleEpisodes(group);
+                OfflineWatchHistory.EpisodeProgress latest = downloads.watchHistory()
+                        .latestEpisode(episodes, DownloadListActivity.this::canPlay, false);
+                if (latest != null) {
+                    playId = latest.episode().id();
+                    watched = latest.progress();
+                    watchText = getString(R.string.downloads_progress,
+                            OfflineEpisodeOrder.episodeName(group, latest.episode()),
+                            watched.label(DownloadListActivity.this));
+                } else {
+                    for (OfflineSeriesStore.Episode episode : OfflineEpisodeOrder.order(group.title(), episodes)) {
+                        if (!canPlay(episode.id())) continue;
+                        playId = episode.id();
+                        break;
+                    }
+                }
+            }
+            bindWatch(row, playId, watched, watchText);
             row.setOnClickListener(view -> SeriesEpisodesActivity.start(DownloadListActivity.this, group.id()));
             return row;
         }
@@ -772,7 +806,6 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
             TextView meta = row.findViewById(R.id.row_meta);
             TextView warning = row.findViewById(R.id.row_warning);
             LinearProgressIndicator progress = row.findViewById(R.id.row_progress);
-            ImageView icon = row.findViewById(R.id.row_icon);
 
             title.setText(downloads == null ? record.request.id : downloads.title(record.request));
             meta.setText(recordMeta(record));
@@ -784,9 +817,24 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
             if (showProgress) progress.setProgressCompat(Math.round(percent), false);
             progress.setIndicatorColor(ContextCompat.getColor(DownloadListActivity.this,
                     record.state == Download.STATE_STOPPED ? R.color.offline_secondary : R.color.offline_red));
-            icon.setImageResource(complete ? R.drawable.offline_ic_play : R.drawable.offline_ic_film);
+            String playId = complete && canPlay(record.request.id) ? record.request.id : null;
+            OfflineWatchHistory.Progress watched = playId == null ? null : downloads.watchHistory().get(playId);
+            bindWatch(row, playId, watched, watched == null ? null : watched.label(DownloadListActivity.this));
             row.setOnClickListener(view -> VideoDetailActivity.start(DownloadListActivity.this, record.request.id));
             return row;
+        }
+
+        private void bindWatch(View row, @Nullable String playId, @Nullable OfflineWatchHistory.Progress watched,
+                               @Nullable CharSequence label) {
+            TextView watch = row.findViewById(R.id.row_watch);
+            View play = row.findViewById(R.id.row_play);
+            watch.setText(label);
+            watch.setVisibility(label == null ? View.GONE : View.VISIBLE);
+            play.setVisibility(playId == null ? View.GONE : View.VISIBLE);
+            play.setContentDescription(getString(watched == null ? R.string.downloads_action_play : watched.playLabel()));
+            play.setOnClickListener(playId == null ? null : view -> {
+                if (canPlay(playId)) OfflinePlayerActivity.start(DownloadListActivity.this, playId);
+            });
         }
     }
 }

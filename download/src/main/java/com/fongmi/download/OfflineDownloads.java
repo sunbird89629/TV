@@ -85,6 +85,7 @@ public final class OfflineDownloads {
     private final DefaultDownloadIndex downloadIndex;
     private final DownloadManager manager;
     private final OfflinePendingStore pendingStore;
+    private final OfflineWatchHistory watchHistory;
     private final ExecutorService sweeper;
     private final ExecutorService downloadExecutor;
     private final Map<String, Pending> pending = new HashMap<>();
@@ -94,6 +95,7 @@ public final class OfflineDownloads {
 
     private OfflineDownloads(Context context) {
         this.context = context.getApplicationContext();
+        this.watchHistory = new OfflineWatchHistory(this.context);
         File directory = new File(this.context.getFilesDir(), "offline-downloads");
         if (!directory.exists() && !directory.mkdirs()) {
             throw new IllegalStateException("Unable to create offline download directory");
@@ -373,6 +375,14 @@ public final class OfflineDownloads {
         return id != null && RemovalEpoch.current(id) != baseline;
     }
 
+    static long removalEpoch(String id) {
+        return RemovalEpoch.current(id);
+    }
+
+    OfflineWatchHistory watchHistory() {
+        return watchHistory;
+    }
+
     /** Bulk variant used to seed a whole-series view without one index query per episode. */
     Map<String, Integer> seriesStates(Collection<String> ids) {
         if (!isMainThread()) {
@@ -531,6 +541,7 @@ public final class OfflineDownloads {
         if (unique.isEmpty()) return;
         markRemoved(unique);
         for (String id : unique) removeNow(id);
+        watchHistory.remove(unique);
     }
 
     private static List<String> uniqueIds(@Nullable Collection<String> ids) {

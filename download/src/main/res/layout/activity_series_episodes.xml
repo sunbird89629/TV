@@ -135,6 +135,26 @@
         app:flexWrap="wrap">
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/series_watch_resume"
+            style="@style/Widget.Offline.PillDark"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_marginEnd="8dp"
+            android:layout_marginBottom="8dp"
+            android:minHeight="0dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:maxWidth="160dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:visibility="gone"
+            app:icon="@drawable/offline_ic_play"
+            app:iconGravity="textStart"
+            app:iconPadding="4dp"
+            app:iconSize="14dp"
+            app:iconTint="@color/offline_white" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/series_play_all"
             style="@style/Widget.Offline.PillDark"
             android:layout_width="wrap_content"
@@ -143,7 +163,11 @@
             android:layout_marginBottom="8dp"
             android:minHeight="0dp"
             android:text="@string/downloads_play_all"
-            android:visibility="gone" />
+            android:visibility="gone"
+            app:iconGravity="textStart"
+            app:iconPadding="4dp"
+            app:iconSize="14dp"
+            app:iconTint="@color/offline_white" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/series_pause"
@@ -177,6 +201,13 @@
             android:text="@string/downloads_restore_pending"
             android:visibility="gone" />
 
+        <Space
+            android:id="@+id/series_delete_space"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:visibility="gone"
+            app:layout_flexGrow="1" />
+
         <com.google.android.material.button.MaterialButton
             android:id="@+id/series_delete"
             style="@style/Widget.Offline.PillLight"
@@ -186,7 +217,11 @@
             android:layout_marginBottom="8dp"
             android:minHeight="0dp"
             android:text="@string/downloads_series_delete"
-            android:textColor="@color/offline_red" />
+            android:textColor="@color/offline_red"
+            app:iconGravity="textStart"
+            app:iconPadding="4dp"
+            app:iconSize="14dp"
+            app:iconTint="@color/offline_red" />
 
     </com.google.android.flexbox.FlexboxLayout>
 

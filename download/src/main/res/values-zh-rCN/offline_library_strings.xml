@@ -1,4 +1,10 @@
 <resources>
+    <string name="offline_watch_finished">已看完</string>
+    <string name="offline_watch_progress">已看 %1$s / %2$s</string>
+    <string name="offline_watch_position">已看 %1$s</string>
+    <string name="offline_watch_resume">继续播放</string>
+    <string name="offline_watch_resume_episode">续播%1$s</string>
+    <string name="offline_watch_replay">重播</string>
     <string name="downloads_title">下载</string>
     <string name="downloads_empty">暂无下载</string>
     <string name="downloads_load_error">无法打开下载列表</string>

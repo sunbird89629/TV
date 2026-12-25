@@ -54,15 +54,19 @@ import java.util.concurrent.RejectedExecutionException;
 public final class OfflinePlaybackService extends MediaSessionService {
 
     static final String COMMAND_PLAY_ACTION = "com.fongmi.download.action.PLAY_OFFLINE";
+    static final String COMMAND_SAVE_ACTION = "com.fongmi.download.action.SAVE_OFFLINE_PROGRESS";
     static final String ARG_ID = "id";
     static final String ARG_POSITION = "position";
     static final String ARG_AUTOPLAY = "autoplay";
     static final String ARG_SPEED = "speed";
+    static final long RESUME_SAVED = -1L;
 
     private static final String CHANNEL_ID = "offline_playback";
     private static final int NOTIFICATION_ID = 5904;
+    private static final long CHECKPOINT_INTERVAL_MS = 5_000L;
     private static final float[] SPEEDS = {1f, 1.25f, 1.5f, 2f};
     private static final SessionCommand COMMAND_PLAY_OFFLINE = new SessionCommand(COMMAND_PLAY_ACTION, Bundle.EMPTY);
+    private static final SessionCommand COMMAND_SAVE_OFFLINE = new SessionCommand(COMMAND_SAVE_ACTION, Bundle.EMPTY);
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService loader = Executors.newSingleThreadExecutor(runnable -> {
@@ -77,6 +81,17 @@ public final class OfflinePlaybackService extends MediaSessionService {
     private MediaSession session;
     private int loadGeneration;
     private boolean released;
+    private final Map<String, Long> playlistEpochs = new LinkedHashMap<>();
+    private String durationItemId;
+    private long knownDurationMs;
+    private final Runnable checkpoint = new Runnable() {
+        @Override
+        public void run() {
+            if (player == null || !player.isPlaying()) return;
+            saveCurrentProgress();
+            main.postDelayed(this, CHECKPOINT_INTERVAL_MS);
+        }
+    };
 
     private final MediaSession.Callback sessionCallback = new MediaSession.Callback() {
         @NonNull
@@ -84,6 +99,7 @@ public final class OfflinePlaybackService extends MediaSessionService {
         public MediaSession.ConnectionResult onConnect(@NonNull MediaSession session, @NonNull MediaSession.ControllerInfo controller) {
             SessionCommands commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                     .add(COMMAND_PLAY_OFFLINE)
+                    .add(COMMAND_SAVE_OFFLINE)
                     .build();
             return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                     .setAvailableSessionCommands(commands)
@@ -96,6 +112,10 @@ public final class OfflinePlaybackService extends MediaSessionService {
                                                                @NonNull MediaSession.ControllerInfo controller,
                                                                @NonNull SessionCommand customCommand,
                                                                @NonNull Bundle args) {
+            if (COMMAND_SAVE_ACTION.equals(customCommand.customAction)) {
+                saveCurrentProgress();
+                return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
+            }
             if (!COMMAND_PLAY_OFFLINE.customAction.equals(customCommand.customAction)) {
                 return MediaSession.Callback.super.onCustomCommand(session, controller, customCommand, args);
             }
@@ -103,7 +123,7 @@ public final class OfflinePlaybackService extends MediaSessionService {
             if (id == null || id.isEmpty()) {
                 return Futures.immediateFuture(new SessionResult(SessionError.ERROR_BAD_VALUE));
             }
-            long position = Math.max(0L, args.getLong(ARG_POSITION, 0L));
+            long position = args.getLong(ARG_POSITION, RESUME_SAVED);
             boolean autoplay = args.getBoolean(ARG_AUTOPLAY, true);
             float speed = normalizeSpeed(args.getFloat(ARG_SPEED, 1f));
             boolean accepted = playOffline(id, position, autoplay, speed);
@@ -127,6 +147,38 @@ public final class OfflinePlaybackService extends MediaSessionService {
         // instead of restarting the current episode when it has played for more than 3 seconds.
         player.setMaxSeekToPreviousPositionMs(Long.MAX_VALUE);
         player.addListener(new Player.Listener() {
+            @Override
+            public void onPositionDiscontinuity(@NonNull Player.PositionInfo oldPosition,
+                                                @NonNull Player.PositionInfo newPosition, int reason) {
+                if (oldPosition.mediaItem == null || newPosition.mediaItem == null) return;
+                String oldId = oldPosition.mediaItem.mediaId;
+                boolean changed = !oldId.equals(newPosition.mediaItem.mediaId);
+                if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION && changed) {
+                    saveProgress(oldId, oldPosition.positionMs, durationFor(oldId), true);
+                } else if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                    if (changed) saveProgress(oldId, oldPosition.positionMs, durationFor(oldId), false);
+                    else saveCurrentProgress(newPosition.positionMs == 0L);
+                }
+            }
+
+            @Override
+            public void onIsPlayingChanged(boolean playing) {
+                main.removeCallbacks(checkpoint);
+                if (playing) main.postDelayed(checkpoint, CHECKPOINT_INTERVAL_MS);
+                else saveCurrentProgress();
+            }
+
+            @Override
+            public void onEvents(@NonNull Player source, @NonNull Player.Events events) {
+                if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)
+                        || events.contains(Player.EVENT_TIMELINE_CHANGED)
+                        || events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)) {
+                    rememberDuration();
+                }
+                if (events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)
+                        && source.getPlaybackState() == Player.STATE_ENDED) saveCurrentProgress();
+            }
+
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
                 reportPlayerError(error);
@@ -177,24 +229,25 @@ public final class OfflinePlaybackService extends MediaSessionService {
      * accepted; asynchronous load failures are reported through the session error callback.
      */
     private boolean playOffline(String id, long positionMs, boolean autoplay, float speed) {
-        if (released || id == null || id.isEmpty()) return false;
+        if (released || id == null || id.isEmpty() || downloads.isRemoved(id)) return false;
+        final int generation = ++loadGeneration;
         int existing = findPlaylistIndex(id);
-        if (existing >= 0) {
+        if (existing >= 0 && isCurrentDownload(id)) {
             boolean current = existing == player.getCurrentMediaItemIndex();
             int state = player.getPlaybackState();
             if (current && state != Player.STATE_IDLE && state != Player.STATE_ENDED) {
                 if (autoplay) player.play();
                 else player.pause();
             } else {
-                long start = current ? positionMs : 0L;
-                player.seekTo(existing, Math.max(0L, start));
+                player.seekTo(existing, startPosition(id, positionMs));
                 player.setPlayWhenReady(autoplay);
+                if (state == Player.STATE_IDLE) player.prepare();
             }
             return true;
         }
-        final int generation = ++loadGeneration;
+        final long epoch = OfflineDownloads.removalEpoch(id);
         try {
-            loader.execute(() -> loadRecord(generation, id, positionMs, autoplay, speed));
+            loader.execute(() -> loadRecord(generation, id, epoch, positionMs, autoplay, speed));
         } catch (RejectedExecutionException ignored) {
             return false;
         }
@@ -209,7 +262,7 @@ public final class OfflinePlaybackService extends MediaSessionService {
         return -1;
     }
 
-    private void loadRecord(int generation, String id, long positionMs, boolean autoplay, float speed) {
+    private void loadRecord(int generation, String id, long epoch, long positionMs, boolean autoplay, float speed) {
         Download record = null;
         Throwable loadError = null;
         try {
@@ -226,7 +279,8 @@ public final class OfflinePlaybackService extends MediaSessionService {
                 sendError(id, error != null ? "record_lookup_failed" : "record_missing", error);
                 return;
             }
-            if (loaded.state != Download.STATE_COMPLETED) {
+            if (loaded.state != Download.STATE_COMPLETED || downloads.isRemoved(id)
+                    || OfflineDownloads.removalChanged(id, epoch)) {
                 sendError(id, "record_not_completed", null);
                 return;
             }
@@ -247,6 +301,7 @@ public final class OfflinePlaybackService extends MediaSessionService {
         int requestedEntry = queue.indexOf(record.request.id);
         List<Integer> playable = OfflinePlayerQueue.playableIndices(queue);
         List<MediaSource> sources = new ArrayList<>();
+        Map<String, Long> epochs = new LinkedHashMap<>();
         int startIndex = -1;
         for (int entryIndex : playable) {
             OfflinePlayerQueue.Entry entry = queue.entries.get(entryIndex);
@@ -259,16 +314,65 @@ public final class OfflinePlaybackService extends MediaSessionService {
             MediaItem item = episode.request.toMediaItem(new MediaItem.Builder().setMediaMetadata(metadata));
             sources.add(new DefaultMediaSourceFactory(downloads.playbackFactory(episode.request))
                     .createMediaSource(item));
+            epochs.put(entry.id, OfflineDownloads.removalEpoch(entry.id));
             if (entryIndex == requestedEntry) startIndex = sources.size() - 1;
         }
         if (sources.isEmpty() || startIndex < 0) {
             sendError(record.request.id, "playlist_unavailable", null);
             return;
         }
-        player.setMediaSources(sources, startIndex, Math.max(0L, positionMs));
+        saveCurrentProgress();
+        playlistEpochs.clear();
+        playlistEpochs.putAll(epochs);
+        durationItemId = null;
+        knownDurationMs = 0L;
+        player.setMediaSources(sources, startIndex, startPosition(record.request.id, positionMs));
         player.setPlaybackSpeed(normalizeSpeed(speed));
         player.setPlayWhenReady(autoplay);
         player.prepare();
+    }
+
+    private long startPosition(String id, long requestedPosition) {
+        return requestedPosition == RESUME_SAVED ? downloads.watchHistory().resumePosition(id)
+                : Math.max(0L, requestedPosition);
+    }
+
+    private boolean isCurrentDownload(String id) {
+        Long epoch = playlistEpochs.get(id);
+        return epoch != null && !OfflineDownloads.removalChanged(id, epoch) && !downloads.isRemoved(id);
+    }
+
+    private void rememberDuration() {
+        MediaItem current = player.getCurrentMediaItem();
+        if (current == null) return;
+        if (!current.mediaId.equals(durationItemId)) {
+            durationItemId = current.mediaId;
+            knownDurationMs = 0L;
+        }
+        long duration = player.getDuration();
+        if (duration > 0) knownDurationMs = duration;
+    }
+
+    private long durationFor(String id) {
+        return id.equals(durationItemId) ? knownDurationMs : 0L;
+    }
+
+    private void saveCurrentProgress() {
+        saveCurrentProgress(false);
+    }
+
+    private void saveCurrentProgress(boolean seekToStart) {
+        if (player == null || player.getPlaybackState() == Player.STATE_IDLE) return;
+        MediaItem item = player.getCurrentMediaItem();
+        if (item == null) return;
+        if (isCurrentDownload(item.mediaId)) {
+            downloads.watchHistory().save(item.mediaId, player.getCurrentPosition(), player.getDuration(),
+                    player.getPlaybackState() == Player.STATE_ENDED, seekToStart);
+        }
+    }
+
+    private void saveProgress(String id, long position, long duration, boolean finished) {
+        if (isCurrentDownload(id)) downloads.watchHistory().save(id, position, duration, finished, false);
     }
 
     private void sendError(String id, String reason, @Nullable Throwable error) {
@@ -315,6 +419,7 @@ public final class OfflinePlaybackService extends MediaSessionService {
     @Override
     public void onTaskRemoved(Intent rootIntent) {
         if (player != null) {
+            saveCurrentProgress();
             player.stop();
             player.clearMediaItems();
         }
@@ -323,6 +428,7 @@ public final class OfflinePlaybackService extends MediaSessionService {
 
     @Override
     public void onDestroy() {
+        saveCurrentProgress();
         released = true;
         loadGeneration++;
         main.removeCallbacksAndMessages(null);
