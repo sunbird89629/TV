@@ -6,22 +6,27 @@ import androidx.annotation.Nullable;
 
 import com.fongmi.android.tv.api.SiteApi;
 import com.fongmi.android.tv.api.config.VodConfig;
+import com.fongmi.android.tv.bean.Config;
 import com.fongmi.android.tv.bean.Flag;
+import com.fongmi.android.tv.bean.History;
 import com.fongmi.android.tv.bean.Parse;
 import com.fongmi.android.tv.bean.Result;
 import com.fongmi.android.tv.bean.Site;
 import com.fongmi.android.tv.bean.Url;
 import com.fongmi.android.tv.bean.Vod;
+import com.fongmi.android.tv.db.AppDatabase;
 import com.fongmi.android.tv.player.extractor.Source;
 import com.fongmi.android.tv.player.media.PlaySpec;
 import com.fongmi.android.tv.player.parse.ParseRoute;
 import com.fongmi.android.tv.player.parse.TypeOneParse;
+import com.fongmi.android.tv.utils.ImgUtil;
 import com.fongmi.android.tv.utils.SourceUrl;
 import com.fongmi.download.DownloadPlan;
 import com.fongmi.download.DownloadPolicy;
 import com.fongmi.download.DownloadRejection;
 import com.fongmi.download.DownloadTarget;
 import com.fongmi.download.FollowSource;
+import com.fongmi.download.OfflineArtwork;
 import com.fongmi.download.OfflineFollowStore;
 import com.fongmi.download.OfflineSeriesDownloads;
 import com.fongmi.download.OfflineSeriesStore;
@@ -45,7 +50,7 @@ import java.util.Objects;
  * requirement keeps its original closed reason. The parser is never the player, so no playback
  * state is read or changed here.</p>
  */
-public final class VodSourceResolver implements SourceResolver, FollowSource {
+public final class VodSourceResolver implements SourceResolver, FollowSource, OfflineArtwork.Source {
 
     @Nullable
     @Override
@@ -210,7 +215,27 @@ public final class VodSourceResolver implements SourceResolver, FollowSource {
             episodes.add(new FollowSource.Episode(episode.getUrl(), episode.getName()));
         }
         if (episodes.isEmpty()) throw new Failure(OfflineFollowStore.Reason.SOURCE_UNAVAILABLE);
-        return new Snapshot(subscriptionUrl, vod.getName(), matched.getShow(), episodes);
+        return new Snapshot(subscriptionUrl, vod.getName(), matched.getShow(), episodes, vod.getPic());
+    }
+
+    @Nullable
+    @Override
+    public String findArtwork(OfflineArtwork.Key key) {
+        AppDatabase database = AppDatabase.get();
+        for (Config config : database.getConfigDao().findUrlByType(VodConfig.VOD)) {
+            if (!key.matchesSubscription(config.getUrl())) continue;
+            int cid = config.getId();
+            String historyKey = key.siteKey() + AppDatabase.SYMBOL + key.vodId() + AppDatabase.SYMBOL + cid;
+            History history = database.getHistoryDao().find(cid, historyKey);
+            return history == null ? null : history.getVodPic();
+        }
+        return null;
+    }
+
+    @Nullable
+    @Override
+    public Object artworkModel(String url) {
+        return ImgUtil.getUrl(url);
     }
 
     private static OfflineSeriesStore.Reason parseReason(Result result) {

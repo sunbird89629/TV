@@ -1136,7 +1136,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         }
         OfflineSeriesDownloads.StartResult result;
         try {
-            result = OfflineSeriesDownloads.startWithResult(getApplicationContext(), batch);
+            result = OfflineSeriesDownloads.startWithResult(getApplicationContext(), batch, opened.artworkUrl());
         } catch (RuntimeException e) {
             Notify.show(R.string.offline_series_download_failed);
             return false;

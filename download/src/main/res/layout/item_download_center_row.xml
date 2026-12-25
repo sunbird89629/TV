@@ -18,7 +18,8 @@
         <FrameLayout
             android:layout_width="112dp"
             android:layout_height="63dp"
-            android:background="@drawable/offline_bg_thumb">
+            android:background="@drawable/offline_bg_thumb"
+            android:clipToOutline="true">
 
             <ImageView
                 android:id="@+id/row_icon"
@@ -27,6 +28,13 @@
                 android:layout_gravity="center"
                 android:contentDescription="@null"
                 android:src="@drawable/offline_ic_film" />
+
+            <ImageView
+                android:id="@+id/row_cover"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:importantForAccessibility="no"
+                android:visibility="gone" />
 
             <ImageButton
                 android:id="@+id/row_play"

@@ -45,7 +45,12 @@ public interface FollowSource {
     }
 
     /** Latest episode list of the queried series line. */
-    record Snapshot(String subscriptionUrl, String title, String lineLabel, List<Episode> episodes) {
+    record Snapshot(String subscriptionUrl, String title, String lineLabel, List<Episode> episodes,
+                    @Nullable String artworkUrl) {
+
+        public Snapshot(String subscriptionUrl, String title, String lineLabel, List<Episode> episodes) {
+            this(subscriptionUrl, title, lineLabel, episodes, null);
+        }
 
         public Snapshot {
             subscriptionUrl = subscriptionUrl == null ? "" : subscriptionUrl;

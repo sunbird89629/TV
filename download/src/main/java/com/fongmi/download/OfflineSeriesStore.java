@@ -15,6 +15,7 @@ import com.google.gson.JsonParser;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -317,6 +318,47 @@ public final class OfflineSeriesStore {
             if (target == null || (target.source == null && target.sourceEpisodes.isEmpty())) return null;
             return new GroupSource(target.source, target.sourceEpisodes);
         }
+    }
+
+    @Nullable
+    OfflineArtwork.Key artworkKey(String groupId) {
+        synchronized (LOCK) {
+            return artworkKey(readLibrary().find(groupId));
+        }
+    }
+
+    boolean hasArtwork(OfflineArtwork.Key key) {
+        synchronized (LOCK) {
+            for (StoredSeries series : readLibrary().series) {
+                if (key.equals(artworkKey(series))) return true;
+            }
+            return false;
+        }
+    }
+
+    Set<String> activeArtworkIds() {
+        synchronized (LOCK) {
+            Set<String> ids = new HashSet<>();
+            for (StoredSeries series : readLibrary().series) {
+                OfflineArtwork.Key key = artworkKey(series);
+                if (key != null) ids.add(key.fileId());
+            }
+            return ids;
+        }
+    }
+
+    @Nullable
+    private static OfflineArtwork.Key artworkKey(@Nullable StoredSeries series) {
+        if (series == null || series.source == null || series.source.siteKey().isEmpty()
+                || series.source.subscriptionFingerprint().isEmpty()
+                || series.episodes.stream().noneMatch(episode -> !episode.removed)) return null;
+        for (SourceEpisode episode : series.sourceEpisodes.values()) {
+            if (!episode.vodId().isEmpty()) {
+                return new OfflineArtwork.Key(series.source.subscriptionFingerprint(),
+                        series.source.siteKey(), episode.vodId());
+            }
+        }
+        return null;
     }
 
     /** Durable whole-group pause flag. It is independent of the download list's record state. */

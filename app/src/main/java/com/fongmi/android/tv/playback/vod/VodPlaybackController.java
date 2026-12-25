@@ -136,7 +136,9 @@ public class VodPlaybackController {
         }
         if (episodes.isEmpty()) return null;
         String qualityLabel = first.qualityName();
-        return new SeriesDownloadSnapshot(title, subscriptionUrl, host.getVodKey(), flag.getFlag(), flag.getShow(), qualityLabel, qualityPosition, state.isBuiltin(), state.isUseParse(), episodes, getDownloadTarget(), site.isEmpty() ? null : site);
+        String artworkUrl = history == null ? "" : Objects.toString(history.getVodPic(), "");
+        if (artworkUrl.isEmpty()) artworkUrl = host.getVodPic();
+        return new SeriesDownloadSnapshot(title, artworkUrl, subscriptionUrl, host.getVodKey(), flag.getFlag(), flag.getShow(), qualityLabel, qualityPosition, state.isBuiltin(), state.isUseParse(), episodes, getDownloadTarget(), site.isEmpty() ? null : site);
     }
 
     /**
@@ -159,7 +161,7 @@ public class VodPlaybackController {
                 && opened.site() == current.site();
     }
 
-    public record SeriesDownloadSnapshot(String title, String subscriptionUrl, String siteKey, String lineKey, String lineLabel, String qualityLabel, int qualityPosition, boolean builtin, boolean useParse, List<SeriesDownloadEpisode> episodes, @Nullable EpisodeRef currentTarget, @Nullable Site site) {
+    public record SeriesDownloadSnapshot(String title, String artworkUrl, String subscriptionUrl, String siteKey, String lineKey, String lineLabel, String qualityLabel, int qualityPosition, boolean builtin, boolean useParse, List<SeriesDownloadEpisode> episodes, @Nullable EpisodeRef currentTarget, @Nullable Site site) {
 
         public SeriesDownloadSnapshot {
             episodes = List.copyOf(episodes);

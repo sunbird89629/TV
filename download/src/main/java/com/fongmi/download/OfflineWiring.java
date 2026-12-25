@@ -19,6 +19,8 @@ public final class OfflineWiring {
     private static volatile SourceResolver resolver;
     @Nullable
     private static volatile FollowSource followSource;
+    @Nullable
+    private static volatile OfflineArtwork.Source artworkSource;
 
     private OfflineWiring() {
     }
@@ -26,6 +28,7 @@ public final class OfflineWiring {
     public static void install(SourceResolver value) {
         resolver = value;
         followSource = value instanceof FollowSource source ? source : null;
+        artworkSource = value instanceof OfflineArtwork.Source source ? source : null;
     }
 
     @Nullable
@@ -36,6 +39,11 @@ public final class OfflineWiring {
     @Nullable
     public static FollowSource followSource() {
         return followSource;
+    }
+
+    @Nullable
+    static OfflineArtwork.Source artworkSource() {
+        return artworkSource;
     }
 
     /** The current subscription, or empty when nothing is installed. */

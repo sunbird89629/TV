@@ -117,6 +117,10 @@ public final class OfflineSeriesDownloads {
      * stay in the list without being resolved again.</p>
      */
     public static StartResult startWithResult(Context context, Batch batch) {
+        return startWithResult(context, batch, null);
+    }
+
+    public static StartResult startWithResult(Context context, Batch batch, @Nullable String artworkUrl) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             throw new IllegalStateException("OfflineSeriesDownloads.start must be called on the main thread");
         }
@@ -148,6 +152,13 @@ public final class OfflineSeriesDownloads {
         if (downloads != null) downloads.clearRemoved(ids);
         Map<String, Long> removals = OfflineDownloads.captureRemovalEpochs(ids);
         save(store, series(batch, initialStates(downloads, batch), removals), batch);
+        if (store != null) {
+            try {
+                OfflineArtwork.get(context).request(store.artworkKey(key), artworkUrl);
+            } catch (RuntimeException ignored) {
+                // A thumbnail is optional even when its storage is unavailable.
+            }
+        }
         boolean paused = isPaused(store, key);
         if (process.isEmpty()) {
             return new StartResult(true, added, existing, failed, false, paused);

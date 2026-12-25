@@ -246,7 +246,7 @@ public final class OfflineFollowChecker {
             OfflineSeriesDownloads.StartResult result;
             Throwable prepareError = null;
             try {
-                result = OfflineSeriesDownloads.startWithResult(app, batch);
+                result = OfflineSeriesDownloads.startWithResult(app, batch, snapshot.artworkUrl());
             } catch (RuntimeException error) {
                 result = null;
                 prepareError = error;

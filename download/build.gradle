@@ -28,6 +28,7 @@ dependencies {
     implementation libs.material
     implementation libs.flexbox
     implementation libs.gson
+    implementation libs.glide
     implementation libs.okhttp
     compileOnly libs.guava
     compileOnly fileTree(dir: rootProject.file('app/libs'), include: ['*.aar'])

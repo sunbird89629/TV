@@ -41,6 +41,8 @@ import java.util.Map;
 /** Episodes of one series: per-episode state, pause/resume, retry/restore and removal. */
 public final class SeriesEpisodesActivity extends AppCompatActivity implements DownloadManager.Listener {
 
+    private final Runnable artworkListener = this::bindArtwork;
+
     private static final String EXTRA_GROUP_ID = "group_id";
 
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -134,6 +136,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         visible = true;
         refreshPending = false;
         if (series != null) series.addListener(seriesListener);
+        OfflineArtwork.get(this).addListener(artworkListener);
         if (followStore != null) followStore.addListener(followListener);
         if (downloads != null) {
             downloads.manager().addListener(this);
@@ -151,6 +154,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         }
         if (followStore != null) followStore.removeListener(followListener);
         if (series != null) series.removeListener(seriesListener);
+        OfflineArtwork.get(this).removeListener(artworkListener);
         super.onStop();
     }
 
@@ -227,6 +231,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         }
         List<OfflineSeriesStore.Episode> episodes = orderedEpisodes(group);
         GroupStats stats = stats(group, episodes);
+        bindArtwork();
         titleView.setText(displayTitle(group));
         String labels = labels(group);
         String count = getString(R.string.downloads_episode_count, stats.total);
@@ -236,6 +241,11 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         bindGroupActions(group, episodes, stats);
         refreshFollowPill(stats);
         adapter.submit(episodes, group, stats);
+    }
+
+    private void bindArtwork() {
+        OfflineArtwork.get(this).bind(findViewById(R.id.series_cover),
+                series == null ? null : series.artworkKey(groupId));
     }
 
     private void refreshFollowPill(GroupStats stats) {

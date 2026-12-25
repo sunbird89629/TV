@@ -54,6 +54,10 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
     private final Runnable ticker = this::tick;
     private final OfflineSeriesStore.Listener seriesListener = this::reload;
 
+    private final Runnable artworkListener = () -> {
+        if (this.adapter != null) this.adapter.notifyDataSetChanged();
+    };
+
     private OfflineDownloads downloads;
     private OfflineSeriesStore series;
     private OfflineFollowStore followStore;
@@ -131,6 +135,7 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
         visible = true;
         refreshPending = false;
         if (series != null) series.addListener(seriesListener);
+        OfflineArtwork.get(this).addListener(artworkListener);
         if (followStore != null) followStore.addListener(followListener);
         OfflineFollowScheduler.sync(this);
         if (downloads != null) {
@@ -153,6 +158,7 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
             downloads.watchHistory().removeListener(watchListener);
         }
         if (series != null) series.removeListener(seriesListener);
+        OfflineArtwork.get(this).removeListener(artworkListener);
         if (followStore != null) followStore.removeListener(followListener);
         super.onStop();
     }
@@ -742,6 +748,8 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
 
         private View bindGroup(View row, GroupRow item) {
             OfflineSeriesStore.Series group = item.series();
+            OfflineArtwork.get(DownloadListActivity.this).bind(row.findViewById(R.id.row_cover),
+                    series == null ? null : series.artworkKey(group.id()));
             GroupStats stats = item.stats();
             TextView title = row.findViewById(R.id.row_title);
             TextView meta = row.findViewById(R.id.row_meta);
@@ -801,6 +809,7 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
         }
 
         private View bindRecord(View row, RecordRow item) {
+            OfflineArtwork.get(DownloadListActivity.this).bind(row.findViewById(R.id.row_cover), null);
             Download record = currentRecord(item.record());
             TextView title = row.findViewById(R.id.row_title);
             TextView meta = row.findViewById(R.id.row_meta);

@@ -560,7 +560,9 @@ public final class OfflineDownloads {
             pendingStore.markRemovedAll(ids);
             // Keep a durable tombstone so a later whole-group resume cannot restore a deleted
             // episode from stale PENDING bookkeeping written before the process restarted.
-            new OfflineSeriesStore(context).markRemovedAll(ids);
+            if (new OfflineSeriesStore(context).markRemovedAll(ids)) {
+                OfflineArtwork.get(context).prune();
+            }
         } catch (RuntimeException ignored) {
             // Deleting the media3 record must not depend on the optional grouping index.
         }
