@@ -157,6 +157,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     private boolean controlsVisible;
     private boolean ended;
     private boolean dragging;
+    private long swipeStartMs = C.TIME_UNSET;
     private boolean settingsOpen;
     private boolean episodesOpen;
 
@@ -344,17 +345,21 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
 
         @Override
         public void onScrubEnd(long positionMs) {
-            dragging = false;
-            position = positionMs;
-            if (player != null) {
-                ended = false;
-                player.seekTo(positionMs);
-            }
-            updateProgressFromPlayer();
-            updatePlaybackUi();
-            scheduleHide();
+            finishScrub(positionMs, true);
         }
     };
+
+    private void finishScrub(long targetMs, boolean commit) {
+        dragging = false;
+        position = targetMs;
+        if (commit && player != null) {
+            ended = false;
+            player.seekTo(targetMs);
+        }
+        updateProgressFromPlayer();
+        updatePlaybackUi();
+        scheduleHide();
+    }
 
     /** The orientation a fullscreen request should ask for, given the current video shape. */
     private static int enterFullscreenOrientation(boolean portraitVideo) {
@@ -631,6 +636,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
             }
         }
         if (changed) {
+            if (swipeStartMs != C.TIME_UNSET) gestureLayer.cancelAll();
             position = 0;
             durationMs = 0;
             bufferedMs = 0;
@@ -859,7 +865,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     private void toggleSettings() {
         if (!fullscreen) return;
         settingsOpen = !settingsOpen;
-        updateAdjustEnabled();
+        updateDragGesturesEnabled();
         if (settingsOpen) {
             controlsVisible = true;
             cancelHide();
@@ -873,7 +879,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     private void closeSettings() {
         if (!settingsOpen) return;
         settingsOpen = false;
-        updateAdjustEnabled();
+        updateDragGesturesEnabled();
         updateControlsVisibility();
         scheduleHide();
     }
@@ -890,7 +896,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         controlsVisible = false;
         cancelHide();
         gestureLayer.cancelAll();
-        updateAdjustEnabled();
+        updateDragGesturesEnabled();
         hideAdjustFeedbackNow();
         updateControlsVisibility();
         int selection = Math.max(0, queue.currentIndex - 2);
@@ -901,7 +907,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         if (!episodesOpen) return;
         episodesOpen = false;
         controlsVisible = true;
-        updateAdjustEnabled();
+        updateDragGesturesEnabled();
         updateControlsVisibility();
         scheduleHide();
     }
@@ -944,7 +950,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         controlsVisible = false;
         dragging = false;
         ended = false;
-        updateAdjustEnabled();
+        updateDragGesturesEnabled();
         sendPlayCommand(entry.id, OfflinePlaybackService.RESUME_SAVED, true, currentSpeed);
         updateControlsVisibility();
     }
@@ -957,7 +963,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         dragging = false;
         gestureLayer.cancelAll();
         hideAdjustFeedbackNow();
-        updateAdjustEnabled();
+        updateDragGesturesEnabled();
         if (enable) {
             previousOrientation = getRequestedOrientation();
             fullscreenPortrait = isPortraitVideo();
@@ -994,7 +1000,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     private void hideControls() {
         controlsVisible = false;
         settingsOpen = false;
-        updateAdjustEnabled();
+        updateDragGesturesEnabled();
         cancelHide();
         updateControlsVisibility();
     }
@@ -1035,6 +1041,36 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     @Override
     public void onSkipEnd() {
         seekFeedback.hideNow();
+    }
+
+    @Override
+    public boolean onSeekStart() {
+        if (player == null || dragging
+                || !player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                || !player.isCurrentMediaItemSeekable()) return false;
+        long duration = player.getDuration();
+        if (duration <= 0L) return false;
+        durationMs = duration;
+        swipeStartMs = player.getCurrentPosition();
+        dragging = true;
+        hideAdjustFeedbackNow();
+        showControls();
+        return true;
+    }
+
+    @Override
+    public void onSeekPreview(long deltaMs) {
+        if (swipeStartMs == C.TIME_UNSET) return;
+        position = Math.max(0L, Math.min(durationMs, swipeStartMs + deltaMs));
+        updateProgressUi(position);
+    }
+
+    @Override
+    public void onSeekEnd(boolean commit) {
+        if (swipeStartMs == C.TIME_UNSET) return;
+        long targetMs = commit ? position : swipeStartMs;
+        swipeStartMs = C.TIME_UNSET;
+        finishScrub(targetMs, commit);
     }
 
     @Override
@@ -1089,8 +1125,8 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         }
     }
 
-    private void updateAdjustEnabled() {
-        gestureLayer.setAdjustEnabled(!episodesOpen && !settingsOpen);
+    private void updateDragGesturesEnabled() {
+        gestureLayer.setDragEnabled(!episodesOpen && !settingsOpen);
     }
 
     private float readCurrentBrightness() {
@@ -1239,7 +1275,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         episodesOpen = false;
         gestureLayer.cancelAll();
         hideAdjustFeedbackNow();
-        updateAdjustEnabled();
+        updateDragGesturesEnabled();
         queue = null;
         loadRecord(currentId, position, playWhenReady);
         if (player != null) {
@@ -1254,8 +1290,8 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         loadGeneration++;
         controllerGeneration++;
         handler.removeCallbacks(progressTicker);
-        cancelHide();
         gestureLayer.cancelAll();
+        cancelHide();
         hideAdjustFeedbackNow();
         seekFeedback.hideNow();
         savePosition();
