@@ -67,6 +67,15 @@ public final class OfflineSelectionRules {
     }
 
     /**
+     * Default end index when the range mode is first opened: the last entry on the current line
+     * in displayed list order. Returns -1 for an empty list. A one-entry list stays a singleton
+     * regardless of the requested start.
+     */
+    public static int initialRangeEnd(int total) {
+        return total <= 0 ? -1 : total - 1;
+    }
+
+    /**
      * Display labels for the episode picker. Unique names stay unchanged; a duplicated name is
      * prefixed with its 1-based list position so the two entries can be told apart.
      */

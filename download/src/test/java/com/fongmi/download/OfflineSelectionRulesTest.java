@@ -35,6 +35,24 @@ public class OfflineSelectionRulesTest {
     }
 
     @Test
+    public void initialRangeEndCoversCurrentThroughLastListedEntry() {
+        int end = OfflineSelectionRules.initialRangeEnd(24);
+        assertEquals(23, end);
+        assertArrayEquals(new int[]{22, 23}, OfflineSelectionRules.range(24, 22, end));
+        assertEquals(23, OfflineSelectionRules.initialRangeEnd(24));
+        assertArrayEquals(new int[]{23}, OfflineSelectionRules.range(24, 23, end));
+    }
+
+    @Test
+    public void initialRangeEndIsSafeForSingletonAndEmptyLists() {
+        int singletonEnd = OfflineSelectionRules.initialRangeEnd(1);
+        assertEquals(0, singletonEnd);
+        assertArrayEquals(new int[]{0}, OfflineSelectionRules.range(1, 0, singletonEnd));
+        assertEquals(0, OfflineSelectionRules.initialRangeEnd(1));
+        assertEquals(-1, OfflineSelectionRules.initialRangeEnd(0));
+    }
+
+    @Test
     public void labelsAddListNumberOnlyForDuplicateNames() {
         String[] labels = OfflineSelectionRules.labels(
                 Arrays.asList("第01集", "特别篇", "特别篇", "第02集"));

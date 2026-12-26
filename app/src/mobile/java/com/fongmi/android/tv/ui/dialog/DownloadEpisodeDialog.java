@@ -134,7 +134,7 @@ public class DownloadEpisodeDialog extends BaseBottomSheetDialog {
         currentIndex = Math.max(0, Math.min(current, count - 1));
         singleIndex = currentIndex;
         rangeStart = currentIndex;
-        rangeEnd = currentIndex;
+        rangeEnd = OfflineSelectionRules.initialRangeEnd(count);
         mode = MODE_SINGLE;
     }
 
