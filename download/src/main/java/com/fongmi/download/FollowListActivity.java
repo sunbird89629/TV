@@ -39,6 +39,7 @@ public final class FollowListActivity extends AppCompatActivity implements Downl
     private final ExecutorService reader = Executors.newSingleThreadExecutor();
     private final OfflineFollowStore.Listener followListener = this::reload;
     private final OfflineSeriesStore.Listener seriesListener = this::reload;
+    private final OfflineSpeedMonitor.Listener speedListener = this::bindSpeed;
 
     private OfflineFollowStore followStore;
     private OfflineSeriesStore series;
@@ -49,6 +50,7 @@ public final class FollowListActivity extends AppCompatActivity implements Downl
     private LinearLayout content;
     private ListView list;
     private TextView count;
+    private TextView speedValue;
     private LinearLayout empty;
     private View emptyBrowse;
     private Adapter adapter;
@@ -74,6 +76,8 @@ public final class FollowListActivity extends AppCompatActivity implements Downl
         content = findViewById(R.id.follow_content);
         list = findViewById(R.id.follow_list);
         count = findViewById(R.id.follow_count);
+        speedValue = findViewById(R.id.speed_value);
+        OfflineSpeedUi.bindTotal(speedValue, OfflineSpeedMonitor.emptySnapshot());
         empty = findViewById(R.id.follow_empty);
         emptyBrowse = findViewById(R.id.follow_empty_browse);
         adapter = new Adapter();
@@ -107,6 +111,7 @@ public final class FollowListActivity extends AppCompatActivity implements Downl
         if (followStore != null) followStore.addListener(followListener);
         if (series != null) series.addListener(seriesListener);
         if (downloads != null) downloads.manager().addListener(this);
+        OfflineSpeedMonitor.get().addListener(downloads, speedListener);
         OfflineFollowScheduler.sync(this);
         reload();
         OfflineFollowChecker.runDue(getApplicationContext(), null);
@@ -118,6 +123,7 @@ public final class FollowListActivity extends AppCompatActivity implements Downl
         if (followStore != null) followStore.removeListener(followListener);
         if (series != null) series.removeListener(seriesListener);
         if (downloads != null) downloads.manager().removeListener(this);
+        OfflineSpeedMonitor.get().removeListener(speedListener);
         super.onStop();
     }
 
@@ -125,6 +131,10 @@ public final class FollowListActivity extends AppCompatActivity implements Downl
     protected void onDestroy() {
         reader.shutdownNow();
         super.onDestroy();
+    }
+
+    private void bindSpeed(TransferSpeedSampler.Snapshot snapshot) {
+        OfflineSpeedUi.bindTotal(speedValue, snapshot);
     }
 
     @Override

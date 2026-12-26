@@ -7,7 +7,6 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.StatFs;
-import android.os.SystemClock;
 import android.text.format.Formatter;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -36,7 +35,6 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -53,6 +51,7 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
     private final ExecutorService reader = Executors.newSingleThreadExecutor();
     private final Runnable ticker = this::tick;
     private final OfflineSeriesStore.Listener seriesListener = this::reload;
+    private final OfflineSpeedMonitor.Listener speedListener = this::bindSpeed;
 
     private final Runnable artworkListener = () -> {
         if (this.adapter != null) this.adapter.notifyDataSetChanged();
@@ -81,8 +80,6 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
     private boolean reading;
     private boolean refreshPending;
     private boolean resumeMode;
-    private long lastBytes;
-    private long lastTickAt;
 
     public static void start(Context context) {
         context.startActivity(new Intent(context, DownloadListActivity.class));
@@ -99,6 +96,7 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
         storageUsage = findViewById(R.id.storage_usage);
         storageProgress = findViewById(R.id.storage_progress);
         speedValue = findViewById(R.id.speed_value);
+        OfflineSpeedUi.bindTotal(speedValue, OfflineSpeedMonitor.emptySnapshot());
         followSummary = findViewById(R.id.follow_entry_summary);
         pauseAll = findViewById(R.id.global_pause);
         list = findViewById(R.id.download_list);
@@ -137,6 +135,7 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
         if (series != null) series.addListener(seriesListener);
         OfflineArtwork.get(this).addListener(artworkListener);
         if (followStore != null) followStore.addListener(followListener);
+        OfflineSpeedMonitor.get().addListener(downloads, speedListener);
         OfflineFollowScheduler.sync(this);
         if (downloads != null) {
             downloads.manager().addListener(this);
@@ -153,6 +152,7 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
     protected void onStop() {
         visible = false;
         main.removeCallbacks(ticker);
+        OfflineSpeedMonitor.get().removeListener(speedListener);
         if (downloads != null) {
             downloads.manager().removeListener(this);
             downloads.watchHistory().removeListener(watchListener);
@@ -540,42 +540,14 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
         return record;
     }
 
+    private void bindSpeed(TransferSpeedSampler.Snapshot snapshot) {
+        OfflineSpeedUi.bindTotal(speedValue, snapshot);
+    }
+
     private void tick() {
         if (!visible) return;
-        updateSpeed();
         updateStorage();
         main.postDelayed(ticker, 1000);
-    }
-
-    private void updateSpeed() {
-        long now = SystemClock.elapsedRealtime();
-        long bytes = 0;
-        if (downloads != null) {
-            for (Download record : downloads.manager().getCurrentDownloads()) {
-                if (record.state == Download.STATE_DOWNLOADING) bytes += record.getBytesDownloaded();
-            }
-        }
-        if (lastTickAt == 0) {
-            lastBytes = bytes;
-            lastTickAt = now;
-            return;
-        }
-        long elapsed = Math.max(1, now - lastTickAt);
-        long delta = Math.max(0, bytes - lastBytes);
-        double perSecond = delta * 1000d / elapsed;
-        lastBytes = bytes;
-        lastTickAt = now;
-        speedValue.setText(formatSpeed(perSecond));
-    }
-
-    private String formatSpeed(double bytesPerSecond) {
-        if (bytesPerSecond >= 1024 * 1024) {
-            return String.format(Locale.getDefault(), "%.1f MB/s", bytesPerSecond / (1024d * 1024d));
-        }
-        if (bytesPerSecond >= 1024) {
-            return String.format(Locale.getDefault(), "%.0f KB/s", bytesPerSecond / 1024d);
-        }
-        return "0 MB/s";
     }
 
     private void updateStorage() {

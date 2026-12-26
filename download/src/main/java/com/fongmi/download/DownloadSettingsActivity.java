@@ -28,6 +28,7 @@ public final class DownloadSettingsActivity extends AppCompatActivity {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService reader = Executors.newSingleThreadExecutor();
+    private final OfflineSpeedMonitor.Listener speedListener = this::bindSpeed;
 
     private OfflineDownloads downloads;
     private OfflineSeriesStore series;
@@ -35,6 +36,7 @@ public final class DownloadSettingsActivity extends AppCompatActivity {
     private MaterialSwitch followAutoSwitch;
     private TextView parallelValue;
     private TextView clearCount;
+    private TextView speedValue;
     private boolean binding;
 
     public static void start(Context context) {
@@ -50,6 +52,8 @@ public final class DownloadSettingsActivity extends AppCompatActivity {
         followAutoSwitch = findViewById(R.id.follow_auto_switch);
         parallelValue = findViewById(R.id.parallel_value);
         clearCount = findViewById(R.id.clear_count);
+        speedValue = findViewById(R.id.speed_value);
+        OfflineSpeedUi.bindTotal(speedValue, OfflineSpeedMonitor.emptySnapshot());
         findViewById(R.id.parallel_row).setOnClickListener(view -> showParallelDialog());
         findViewById(R.id.clear_row).setOnClickListener(view -> clearAll());
         try {
@@ -79,13 +83,25 @@ public final class DownloadSettingsActivity extends AppCompatActivity {
     @Override
     protected void onStart() {
         super.onStart();
+        OfflineSpeedMonitor.get().addListener(downloads, speedListener);
         countItems();
     }
 
     @Override
+    protected void onStop() {
+        OfflineSpeedMonitor.get().removeListener(speedListener);
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
+        OfflineSpeedMonitor.get().removeListener(speedListener);
         reader.shutdownNow();
         super.onDestroy();
+    }
+
+    private void bindSpeed(TransferSpeedSampler.Snapshot snapshot) {
+        OfflineSpeedUi.bindTotal(speedValue, snapshot);
     }
 
     private void refresh() {

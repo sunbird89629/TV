@@ -49,6 +49,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
     private final java.util.concurrent.ExecutorService reader = java.util.concurrent.Executors.newSingleThreadExecutor();
     private final OfflineSeriesStore.Listener seriesListener = this::reload;
     private final OfflineFollowStore.Listener followListener = this::render;
+    private final OfflineSpeedMonitor.Listener speedListener = this::onTransferSpeed;
     private final SharedPreferences.OnSharedPreferenceChangeListener watchListener = (preferences, id) -> {
         if (this.visible && this.recordsById.containsKey(id)) render();
     };
@@ -62,6 +63,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
     private TextView metaView;
     private TextView stateView;
     private TextView countView;
+    private TextView speedValue;
     private MaterialButton seriesFollowButton;
     private MaterialButton onlineButton;
     private MaterialButton pauseButton;
@@ -77,6 +79,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
     private boolean visible;
     private boolean reading;
     private boolean refreshPending;
+    private TransferSpeedSampler.Snapshot speedSnapshot = OfflineSpeedMonitor.emptySnapshot();
 
     public static void start(Context context, String groupId) {
         context.startActivity(new Intent(context, SeriesEpisodesActivity.class)
@@ -97,6 +100,8 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         metaView = findViewById(R.id.series_meta);
         stateView = findViewById(R.id.series_state);
         countView = findViewById(R.id.series_count);
+        speedValue = findViewById(R.id.speed_value);
+        OfflineSpeedUi.bindTotal(speedValue, OfflineSpeedMonitor.emptySnapshot());
         seriesFollowButton = findViewById(R.id.series_follow);
         onlineButton = findViewById(R.id.series_open_online);
         pauseButton = findViewById(R.id.series_pause);
@@ -145,12 +150,14 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
             downloads.manager().addListener(this);
             downloads.watchHistory().addListener(watchListener);
         }
+        OfflineSpeedMonitor.get().addListener(downloads, speedListener);
         reload();
     }
 
     @Override
     protected void onStop() {
         visible = false;
+        OfflineSpeedMonitor.get().removeListener(speedListener);
         if (downloads != null) {
             downloads.manager().removeListener(this);
             downloads.watchHistory().removeListener(watchListener);
@@ -165,6 +172,12 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
     protected void onDestroy() {
         reader.shutdownNow();
         super.onDestroy();
+    }
+
+    private void onTransferSpeed(TransferSpeedSampler.Snapshot snapshot) {
+        speedSnapshot = snapshot == null ? OfflineSpeedMonitor.emptySnapshot() : snapshot;
+        OfflineSpeedUi.bindTotal(speedValue, speedSnapshot);
+        if (adapter != null && visible) adapter.refreshSpeeds();
     }
 
     @Override
@@ -746,6 +759,19 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         return OfflineEpisodeOrder.episodeName(group, episode);
     }
 
+    private void bindEpisodeSpeed(View row, OfflineSeriesStore.Episode episode,
+                                  @Nullable Download record, boolean groupPaused) {
+        TextView speed = row.findViewById(R.id.episode_speed);
+        if (speed == null) return;
+        if (record == null || record.state != Download.STATE_DOWNLOADING || groupPaused) {
+            speed.setVisibility(View.GONE);
+            speed.setText("");
+            return;
+        }
+        speed.setText(TransferSpeedSampler.formatSpeed(speedSnapshot.bytesPerSecond(episode.id())));
+        speed.setVisibility(View.VISIBLE);
+    }
+
     private List<OfflineSeriesStore.Episode> orderedEpisodes(OfflineSeriesStore.Series group) {
         return OfflineEpisodeOrder.order(group.title(), visibleEpisodes(group));
     }
@@ -763,6 +789,19 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
             this.group = group;
             this.stats = stats;
             notifyDataSetChanged();
+        }
+
+        private void refreshSpeeds() {
+            if (list == null || stats == null) return;
+            int first = list.getFirstVisiblePosition();
+            for (int index = 0; index < list.getChildCount(); index++) {
+                int position = first + index;
+                if (position < 0 || position >= getCount()) continue;
+                View row = list.getChildAt(index);
+                OfflineSeriesStore.Episode episode = getItem(position);
+                if (row == null || episode == null) continue;
+                bindEpisodeSpeed(row, episode, recordFor(episode.id()), stats.groupPaused);
+            }
         }
 
         @Override
@@ -802,6 +841,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
             title.setText(episodeName(group, episode));
             CharSequence label = episodeLabel(episode, record, stats.groupPaused, stats.preparing);
             status.setText(join(label, record == null ? null : sizeText(record)));
+            bindEpisodeSpeed(row, episode, record, stats.groupPaused);
             boolean playable = record != null && record.state == Download.STATE_COMPLETED;
             OfflineWatchHistory.Progress watched = playable && downloads != null
                     ? downloads.watchHistory().get(episode.id()) : null;

@@ -42,6 +42,8 @@ public final class VideoDetailActivity extends AppCompatActivity implements Down
     private final SharedPreferences.OnSharedPreferenceChangeListener watchListener = (preferences, id) -> {
         if (id != null && id.equals(downloadId)) refresh();
     };
+    private final OfflineSpeedMonitor.Listener speedListener = this::bindSpeed;
+    private TextView speedValue;
 
     public static void start(Context context, String id) {
         context.startActivity(new Intent(context, VideoDetailActivity.class)
@@ -67,6 +69,8 @@ public final class VideoDetailActivity extends AppCompatActivity implements Down
         progress = findViewById(R.id.video_progress);
         actionButton = findViewById(R.id.video_pause);
         deleteButton = findViewById(R.id.video_delete);
+        speedValue = findViewById(R.id.speed_value);
+        OfflineSpeedUi.bindTotal(speedValue, OfflineSpeedMonitor.emptySnapshot());
         try {
             downloads = OfflineDownloads.get(this);
         } catch (RuntimeException ignored) {
@@ -84,17 +88,23 @@ public final class VideoDetailActivity extends AppCompatActivity implements Down
             downloads.manager().addListener(this);
             downloads.watchHistory().addListener(watchListener);
         }
+        OfflineSpeedMonitor.get().addListener(downloads, speedListener);
         refresh();
     }
 
     @Override
     protected void onStop() {
         visible = false;
+        OfflineSpeedMonitor.get().removeListener(speedListener);
         if (downloads != null) {
             downloads.manager().removeListener(this);
             downloads.watchHistory().removeListener(watchListener);
         }
         super.onStop();
+    }
+
+    private void bindSpeed(TransferSpeedSampler.Snapshot snapshot) {
+        OfflineSpeedUi.bindTotal(speedValue, snapshot);
     }
 
     @Override
