@@ -61,6 +61,7 @@ import java.util.concurrent.Executors;
 public final class OfflinePlayerActivity extends AppCompatActivity implements OfflineGestureLayer.Listener {
 
     private static final String EXTRA_ID = "download_id";
+    static final String ACTION_OPEN_CURRENT_PLAYBACK = "com.fongmi.download.action.OPEN_CURRENT_PLAYBACK";
     private static final String POSITION = "position";
     private static final String PLAY_WHEN_READY = "play_when_ready";
     private static final String FULLSCREEN = "fullscreen";
@@ -190,6 +191,14 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
 
     public static void start(Context context, String id) {
         context.startActivity(new Intent(context, OfflinePlayerActivity.class).putExtra(EXTRA_ID, id));
+    }
+
+    static Intent openCurrentIntent(Context context) {
+        return new Intent(context, OfflinePlayerActivity.class)
+                .setAction(ACTION_OPEN_CURRENT_PLAYBACK)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP);
     }
 
     @Override
@@ -1262,9 +1271,11 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        setIntent(intent);
+        if (intent == null) return;
         String requested = intent.getStringExtra(EXTRA_ID);
-        if (requested == null) return;
+        if (requested == null || requested.trim().isEmpty()) return;
+        setIntent(intent);
+        requested = requested.trim();
         currentId = requested;
         resumeSavedPosition = true;
         position = 0;

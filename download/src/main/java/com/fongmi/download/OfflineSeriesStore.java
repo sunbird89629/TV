@@ -390,6 +390,24 @@ public final class OfflineSeriesStore {
     }
 
     /**
+     * Finds the group that owns this exact download record id. The download identity already
+     * encodes the group fields, so matching the stored episode id is the only lookup needed.
+     */
+    @Nullable
+    String groupIdForEpisode(@Nullable String episodeId) {
+        String id = normalize(episodeId);
+        if (id.isEmpty()) return null;
+        synchronized (LOCK) {
+            for (StoredSeries series : readLibrary().series) {
+                for (StoredEpisode episode : series.episodes) {
+                    if (episode.id.equals(id)) return series.id;
+                }
+            }
+            return null;
+        }
+    }
+
+    /**
      * Writes the durable pause flag. Unknown groups are ignored: a legacy single record has no
      * group row, and its pause state stays in media3 alone.
      */

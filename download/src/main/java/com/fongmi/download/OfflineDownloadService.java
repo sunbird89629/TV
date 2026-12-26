@@ -13,6 +13,7 @@ import androidx.media3.exoplayer.scheduler.PlatformScheduler;
 import androidx.media3.exoplayer.scheduler.Scheduler;
 
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -27,8 +28,12 @@ public class OfflineDownloadService extends DownloadService {
     static final String CHANNEL_ID = "offline_downloads";
     private static final int NOTIFICATION_ID = 5901;
     private static final int JOB_ID = 5902;
+    private static final int REQUEST_DOWNLOAD_CENTER = 5901;
+    private static final int REQUEST_SERIES_EPISODES = 5902;
+    private static final int REQUEST_VIDEO_DETAIL = 5903;
 
     private DownloadNotificationHelper notificationHelper;
+    private OfflineSeriesStore seriesStore;
 
     public OfflineDownloadService() {
         super(
@@ -55,7 +60,7 @@ public class OfflineDownloadService extends DownloadService {
         return helper().buildProgressNotification(
                 this,
                 R.drawable.offline_ic_notification,
-                contentIntent(),
+                contentIntent(downloads),
                 null,
                 downloads,
                 notMetRequirements
@@ -68,8 +73,51 @@ public class OfflineDownloadService extends DownloadService {
     }
 
     @Nullable
-    private PendingIntent contentIntent() {
-        Intent launch = new Intent(this, DownloadListActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        return PendingIntent.getActivity(this, 0, launch, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    private PendingIntent contentIntent(List<Download> downloads) {
+        List<String> ids = new ArrayList<>();
+        if (downloads != null) {
+            for (Download download : downloads) {
+                if (download != null && download.request != null) ids.add(download.request.id);
+            }
+        }
+        DownloadNotificationNavigation.Destination destination =
+                DownloadNotificationNavigation.resolve(ids, this::groupIdFor);
+        return pendingIntent(destination);
+    }
+
+    @Nullable
+    private String groupIdFor(String downloadId) {
+        if (seriesStore == null) seriesStore = new OfflineSeriesStore(this);
+        return seriesStore.groupIdForEpisode(downloadId);
+    }
+
+    private PendingIntent pendingIntent(DownloadNotificationNavigation.Destination destination) {
+        int requestCode;
+        Intent launch;
+        switch (destination.kind()) {
+            case SERIES_EPISODES -> {
+                requestCode = REQUEST_SERIES_EPISODES;
+                launch = SeriesEpisodesActivity.notificationIntent(this, destination.id());
+            }
+            case VIDEO_DETAIL -> {
+                requestCode = REQUEST_VIDEO_DETAIL;
+                launch = VideoDetailActivity.notificationIntent(this, destination.id());
+            }
+            default -> {
+                requestCode = REQUEST_DOWNLOAD_CENTER;
+                launch = DownloadListActivity.notificationIntent(this);
+            }
+        }
+        try {
+            return activityPendingIntent(requestCode, launch);
+        } catch (RuntimeException error) {
+            return activityPendingIntent(REQUEST_DOWNLOAD_CENTER,
+                    DownloadListActivity.notificationIntent(this));
+        }
+    }
+
+    private PendingIntent activityPendingIntent(int requestCode, Intent launch) {
+        return PendingIntent.getActivity(this, requestCode, launch,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 }

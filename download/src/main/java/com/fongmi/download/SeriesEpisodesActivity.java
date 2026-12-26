@@ -44,6 +44,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
     private final Runnable artworkListener = this::bindArtwork;
 
     private static final String EXTRA_GROUP_ID = "group_id";
+    static final String ACTION_OPEN_SERIES_EPISODES = "com.fongmi.download.action.OPEN_SERIES_EPISODES";
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final java.util.concurrent.ExecutorService reader = java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -82,8 +83,20 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
     private TransferSpeedSampler.Snapshot speedSnapshot = OfflineSpeedMonitor.emptySnapshot();
 
     public static void start(Context context, String groupId) {
-        context.startActivity(new Intent(context, SeriesEpisodesActivity.class)
-                .putExtra(EXTRA_GROUP_ID, groupId));
+        context.startActivity(createIntent(context, groupId));
+    }
+
+    static Intent createIntent(Context context, String groupId) {
+        return new Intent(context, SeriesEpisodesActivity.class)
+                .putExtra(EXTRA_GROUP_ID, groupId);
+    }
+
+    static Intent notificationIntent(Context context, String groupId) {
+        return createIntent(context, groupId)
+                .setAction(ACTION_OPEN_SERIES_EPISODES)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP);
     }
 
     @Override
@@ -136,6 +149,23 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         deleteButton.setOnClickListener(view -> confirmDeleteGroup());
         pauseButton.setOnClickListener(view -> toggleGroupPause());
         playAllButton.setOnClickListener(view -> playFirstCompleted());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent == null) return;
+        setIntent(intent);
+        String requested = intent.getStringExtra(EXTRA_GROUP_ID);
+        if (requested == null || requested.trim().isEmpty()) return;
+        requested = requested.trim();
+        if (!requested.equals(groupId)) {
+            groupId = requested;
+            records = Collections.emptyList();
+            recordsById = Collections.emptyMap();
+            if (visible) render();
+        }
+        if (visible) reload();
     }
 
     @Override

@@ -26,6 +26,7 @@ import java.util.Collections;
 public final class VideoDetailActivity extends AppCompatActivity implements DownloadManager.Listener {
 
     private static final String EXTRA_ID = "download_id";
+    static final String ACTION_OPEN_VIDEO_DETAIL = "com.fongmi.download.action.OPEN_VIDEO_DETAIL";
 
     private OfflineDownloads downloads;
     private String downloadId;
@@ -46,8 +47,20 @@ public final class VideoDetailActivity extends AppCompatActivity implements Down
     private TextView speedValue;
 
     public static void start(Context context, String id) {
-        context.startActivity(new Intent(context, VideoDetailActivity.class)
-                .putExtra(EXTRA_ID, id));
+        context.startActivity(createIntent(context, id));
+    }
+
+    static Intent createIntent(Context context, String id) {
+        return new Intent(context, VideoDetailActivity.class)
+                .putExtra(EXTRA_ID, id);
+    }
+
+    static Intent notificationIntent(Context context, String id) {
+        return createIntent(context, id)
+                .setAction(ACTION_OPEN_VIDEO_DETAIL)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP);
     }
 
     @Override
@@ -78,6 +91,20 @@ public final class VideoDetailActivity extends AppCompatActivity implements Down
         }
         actionButton.setOnClickListener(view -> onAction());
         deleteButton.setOnClickListener(view -> confirmDelete());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent == null) return;
+        setIntent(intent);
+        String requested = intent.getStringExtra(EXTRA_ID);
+        if (requested == null || requested.trim().isEmpty()) return;
+        requested = requested.trim();
+        if (!requested.equals(downloadId)) {
+            downloadId = requested;
+            if (visible) refresh();
+        }
     }
 
     @Override

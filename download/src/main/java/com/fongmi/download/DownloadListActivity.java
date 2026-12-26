@@ -47,6 +47,8 @@ import java.util.concurrent.Executors;
  */
 public final class DownloadListActivity extends AppCompatActivity implements DownloadManager.Listener {
 
+    static final String ACTION_OPEN_DOWNLOAD_CENTER = "com.fongmi.download.action.OPEN_DOWNLOAD_CENTER";
+
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService reader = Executors.newSingleThreadExecutor();
     private final Runnable ticker = this::tick;
@@ -82,7 +84,19 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
     private boolean resumeMode;
 
     public static void start(Context context) {
-        context.startActivity(new Intent(context, DownloadListActivity.class));
+        context.startActivity(createIntent(context));
+    }
+
+    static Intent createIntent(Context context) {
+        return new Intent(context, DownloadListActivity.class);
+    }
+
+    static Intent notificationIntent(Context context) {
+        return createIntent(context)
+                .setAction(ACTION_OPEN_DOWNLOAD_CENTER)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP);
     }
 
     @Override
@@ -125,6 +139,13 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
             followStore = null;
         }
         updateStorage();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (visible) reload();
     }
 
     @Override

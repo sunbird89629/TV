@@ -63,6 +63,7 @@ public final class OfflinePlaybackService extends MediaSessionService {
 
     private static final String CHANNEL_ID = "offline_playback";
     private static final int NOTIFICATION_ID = 5904;
+    private static final int REQUEST_OPEN_PLAYER = 5904;
     private static final long CHECKPOINT_INTERVAL_MS = 5_000L;
     private static final float[] SPEEDS = {1f, 1.25f, 1.5f, 2f};
     private static final SessionCommand COMMAND_PLAY_OFFLINE = new SessionCommand(COMMAND_PLAY_ACTION, Bundle.EMPTY);
@@ -199,9 +200,8 @@ public final class OfflinePlaybackService extends MediaSessionService {
     }
 
     private PendingIntent openPlayerIntent() {
-        Intent intent = new Intent(this, OfflinePlayerActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        return PendingIntent.getActivity(this, 0, intent,
+        Intent intent = OfflinePlayerActivity.openCurrentIntent(this);
+        return PendingIntent.getActivity(this, REQUEST_OPEN_PLAYER, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
