@@ -76,7 +76,7 @@
     <string name="downloads_clear_count">%1$d 项</string>
     <string name="downloads_play_all">播放全部</string>
     <string name="downloads_confirm_title_restart">重新下载？</string>
-    <string name="downloads_confirm_restart">重新下载「%1$s」？将清除该集未完成的下载数据，并从 0% 重新开始。</string>
+    <string name="downloads_confirm_restart">重新下载「%1$s」？将清除该集未完成的下载数据，并从 0%% 重新开始。</string>
     <string name="downloads_confirm_title_remove">删除下载？</string>
     <string name="downloads_confirm_title_group">删除整剧？</string>
     <string name="downloads_confirm_title_clear">清除全部下载？</string>

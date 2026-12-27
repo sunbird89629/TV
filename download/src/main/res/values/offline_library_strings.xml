@@ -76,7 +76,7 @@
     <string name="downloads_clear_count">%1$d items</string>
     <string name="downloads_play_all">Play all</string>
     <string name="downloads_confirm_title_restart">Redownload?</string>
-    <string name="downloads_confirm_restart">Redownload “%1$s”? Its incomplete download data will be cleared and it will restart from 0%.</string>
+    <string name="downloads_confirm_restart">Redownload “%1$s”? Its incomplete download data will be cleared and it will restart from 0%%.</string>
     <string name="downloads_confirm_title_remove">Delete download?</string>
     <string name="downloads_confirm_title_group">Delete series?</string>
     <string name="downloads_confirm_title_clear">Clear all downloads?</string>
