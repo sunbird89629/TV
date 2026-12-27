@@ -17,6 +17,7 @@ import androidx.annotation.Nullable;
  *     <li>single tap toggles controls after a short delay;</li>
  *     <li>repeated taps on one side step rewind/forward by 10 seconds and accumulate while the
  *     feedback bubble is showing;</li>
+ *     <li>a stationary long press temporarily boosts playback speed until release;</li>
  *     <li>horizontal drags preview a seek and commit it on release;</li>
  *     <li>vertical drags adjust brightness on the left half and volume on the right half, with
  *     upward drags increasing the value.</li>
@@ -31,6 +32,10 @@ public final class OfflineGestureLayer extends View {
 
         void onSkipEnd();
 
+        boolean onHoldSpeedStart();
+
+        void onHoldSpeedEnd();
+
         boolean onSeekStart();
 
         void onSeekPreview(long deltaMs);
@@ -44,11 +49,12 @@ public final class OfflineGestureLayer extends View {
         void onAdjustEnd();
     }
 
-    private enum Mode {PENDING, SEEK, ADJUST, IGNORE}
+    private enum Mode {PENDING, HOLD, SEEK, ADJUST, IGNORE}
 
     private static final long SINGLE_TAP_DELAY_MS = 280L;
     private static final long DOUBLE_TAP_WINDOW_MS = 320L;
     private static final long ACCUMULATE_WINDOW_MS = 900L;
+    private static final long HOLD_DELAY_MS = 500L;
     private static final int STEP_SECONDS = 10;
     /** Matches the online player's horizontal seek sensitivity. */
     private static final long SEEK_MS_PER_PIXEL = 50L;
@@ -69,6 +75,12 @@ public final class OfflineGestureLayer extends View {
     private boolean resetScheduled;
     private boolean activeForward;
     private int count;
+    private final Runnable holdRunnable = () -> {
+        if (!tracking || mode != Mode.PENDING) return;
+        mode = Mode.HOLD;
+        clearPendingTapAndSkip();
+        if (listener != null) listener.onHoldSpeedStart();
+    };
     private final Runnable pendingTap = () -> {
         hasPending = false;
         if (listener != null) listener.onSingleTap();
@@ -95,11 +107,15 @@ public final class OfflineGestureLayer extends View {
     /** Disables drag gestures while a player panel is open. */
     public void setDragEnabled(boolean enabled) {
         dragEnabled = enabled;
-        if (!enabled && tracking) finishDrag(false);
+        if (!enabled && tracking) {
+            handler.removeCallbacks(holdRunnable);
+            finishDrag(false);
+        }
     }
 
     /** Cancels any pending tap/accumulation timers and hides the feedback bubble. */
     public void cancelAll() {
+        handler.removeCallbacks(holdRunnable);
         clearPendingTapAndSkip();
         finishDrag(false);
         tracking = false;
@@ -110,10 +126,12 @@ public final class OfflineGestureLayer extends View {
     public boolean onTouchEvent(MotionEvent event) {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                handler.removeCallbacks(holdRunnable);
                 tracking = true;
                 mode = Mode.PENDING;
                 downX = event.getX();
                 downY = event.getY();
+                handler.postDelayed(holdRunnable, HOLD_DELAY_MS);
                 return true;
             case MotionEvent.ACTION_POINTER_DOWN:
                 cancelMultiTouch();
@@ -124,6 +142,7 @@ public final class OfflineGestureLayer extends View {
             case MotionEvent.ACTION_UP:
                 if (!tracking) return false;
                 tracking = false;
+                handler.removeCallbacks(holdRunnable);
                 if (mode != Mode.PENDING) {
                     if (mode == Mode.SEEK) dispatchSeek(event.getX() - downX);
                     finishDrag(true);
@@ -139,6 +158,7 @@ public final class OfflineGestureLayer extends View {
                 return true;
             case MotionEvent.ACTION_CANCEL:
                 tracking = false;
+                handler.removeCallbacks(holdRunnable);
                 finishDrag(false);
                 return true;
             default:
@@ -156,6 +176,7 @@ public final class OfflineGestureLayer extends View {
         float dy = event.getY() - downY;
         if (mode == Mode.PENDING) {
             if (dx * dx + dy * dy <= touchSlop * touchSlop) return;
+            handler.removeCallbacks(holdRunnable);
             mode = Mode.IGNORE;
             clearPendingTapAndSkip();
             if (!dragEnabled || listener == null) return;
@@ -166,6 +187,8 @@ public final class OfflineGestureLayer extends View {
                 adjustBrightness = downX < getWidth() / 2f;
                 listener.onAdjustStart(adjustBrightness);
             }
+        } else if (mode == Mode.HOLD) {
+            if (dx * dx + dy * dy > touchSlop * touchSlop) finishDrag(false);
         }
         if (mode == Mode.SEEK) dispatchSeek(dx);
         else if (mode == Mode.ADJUST) dispatchAdjust(event.getY());
@@ -173,6 +196,7 @@ public final class OfflineGestureLayer extends View {
 
     private void cancelMultiTouch() {
         if (!tracking || mode == Mode.IGNORE) return;
+        handler.removeCallbacks(holdRunnable);
         clearPendingTapAndSkip();
         finishDrag(false);
     }
@@ -183,9 +207,11 @@ public final class OfflineGestureLayer extends View {
         if (listener == null) return;
         if (previous == Mode.SEEK) listener.onSeekEnd(commit);
         else if (previous == Mode.ADJUST) listener.onAdjustEnd();
+        else if (previous == Mode.HOLD) listener.onHoldSpeedEnd();
     }
 
     private void clearPendingTapAndSkip() {
+        handler.removeCallbacks(holdRunnable);
         handler.removeCallbacks(pendingTap);
         handler.removeCallbacks(finishAccumulation);
         hasPending = false;

@@ -7,6 +7,7 @@
     <string name="offline_player_downloaded">Downloaded</string>
     <string name="offline_player_speed_title">Playback speed</string>
     <string name="offline_player_speed_toast">Speed %1$s</string>
+    <string name="offline_player_hold_speed_feedback">2× speed</string>
     <string name="offline_player_prev_episode">Previous episode</string>
     <string name="offline_player_next_episode">Next episode</string>
     <string name="offline_player_first_episode">Already at the first episode</string>

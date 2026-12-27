@@ -94,6 +94,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     private ImageView adjustFeedbackIcon;
     private TextView adjustFeedbackLabel;
     private ProgressBar adjustFeedbackProgress;
+    private TextView holdSpeedFeedback;
     private AudioManager audioManager;
     private boolean adjustingBrightness;
     private float adjustInitialBrightness;
@@ -155,6 +156,8 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     private int previousOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
     private int loadGeneration;
     private float currentSpeed = 1f;
+    private final OfflineHoldSpeed holdSpeed = new OfflineHoldSpeed();
+    private boolean applyingHoldSpeed;
     private boolean controlsVisible;
     private boolean ended;
     private boolean dragging;
@@ -222,6 +225,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         adjustFeedbackIcon = findViewById(R.id.adjust_feedback_icon);
         adjustFeedbackLabel = findViewById(R.id.adjust_feedback_label);
         adjustFeedbackProgress = findViewById(R.id.adjust_feedback_progress);
+        holdSpeedFeedback = findViewById(R.id.player_hold_speed_feedback);
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         bindPortraitControls();
         bindFullscreenControls();
@@ -342,6 +346,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     private final OfflineSeekBar.Listener scrubListener = new OfflineSeekBar.Listener() {
         @Override
         public void onScrubStart() {
+            stopHoldSpeed();
             dragging = true;
             cancelHide();
         }
@@ -514,6 +519,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
                     @Override
                     public void onError(@NonNull MediaController controller, @NonNull SessionError error) {
                         if (controller != player) return;
+                        stopHoldSpeed();
                         reportSessionError(error);
                         showError();
                     }
@@ -579,6 +585,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
                 if (player != source) return;
+                stopHoldSpeed();
                 showError();
             }
 
@@ -595,10 +602,13 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
             public void onPlaybackStateChanged(int playbackState) {
                 if (player != source) return;
                 if (playbackState == Player.STATE_ENDED) {
+                    stopHoldSpeed();
                     ended = true;
                     playWhenReady = false;
                     controlsVisible = true;
                     cancelHide();
+                } else if (playbackState == Player.STATE_IDLE) {
+                    stopHoldSpeed();
                 } else if (playbackState == Player.STATE_READY) {
                     ended = false;
                     if (source.getPlayWhenReady()) scheduleHide();
@@ -614,6 +624,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
                     playWhenReady = true;
                     scheduleHide();
                 } else {
+                    stopHoldSpeed();
                     cancelHide();
                 }
                 updatePlaybackUi();
@@ -622,6 +633,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
             @Override
             public void onMediaItemTransition(@Nullable MediaItem mediaItem, int reason) {
                 if (player != source) return;
+                stopHoldSpeed();
                 onPlaybackItemChanged(mediaItem);
             }
 
@@ -659,10 +671,16 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
 
     private void syncSpeedFromController(@NonNull MediaController connected) {
         syncSpeed(connected.getPlaybackParameters().speed);
+        if (holdSpeed.isRestorePending()) {
+            holdSpeed.reset();
+            connected.setPlaybackSpeed(currentSpeed);
+        }
     }
 
     private void syncSpeed(float speed) {
+        if (applyingHoldSpeed) return;
         float normalized = normalizeSpeed(speed);
+        if (!holdSpeed.shouldSync(normalized)) return;
         if (Math.abs(normalized - currentSpeed) < 0.001f) return;
         currentSpeed = normalized;
         updateSpeedSelection();
@@ -704,6 +722,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
             controllerFuture = null;
         }
         if (player == null) return;
+        stopHoldSpeed();
         if (activeListener != null) {
             player.removeListener(activeListener);
             activeListener = null;
@@ -811,6 +830,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
 
     private void togglePlayback() {
         if (player == null) return;
+        stopHoldSpeed();
         if (ended) {
             ended = false;
             position = 0;
@@ -838,6 +858,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
 
     private void skipBy(long deltaMs) {
         if (player == null) return;
+        stopHoldSpeed();
         long duration = durationMs > 0 ? durationMs : player.getDuration();
         long target = player.getCurrentPosition() + deltaMs;
         if (target < 0) target = 0;
@@ -852,10 +873,59 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     }
 
     private void selectSpeed(float speed, String label) {
+        stopHoldSpeed();
+        holdSpeed.reset();
         currentSpeed = normalizeSpeed(speed);
         if (player != null) player.setPlaybackSpeed(currentSpeed);
         updateSpeedSelection();
         Toast.makeText(this, getString(R.string.offline_player_speed_toast, label), Toast.LENGTH_SHORT).show();
+    }
+
+    @Override
+    public boolean onHoldSpeedStart() {
+        if (player == null || ended || dragging || episodesOpen || settingsOpen
+                || !player.isPlaying()) return false;
+        if (holdSpeed.isActive()) return true;
+        if (!holdSpeed.start(currentSpeed)) return false;
+        hideAdjustFeedbackNow();
+        seekFeedback.hideNow();
+        applyingHoldSpeed = true;
+        try {
+            player.setPlaybackSpeed(OfflineHoldSpeed.HOLD_SPEED);
+        } finally {
+            applyingHoldSpeed = false;
+        }
+        showHoldSpeedFeedback();
+        return true;
+    }
+
+    @Override
+    public void onHoldSpeedEnd() {
+        stopHoldSpeed();
+    }
+
+    private void stopHoldSpeed() {
+        if (!holdSpeed.end()) {
+            hideHoldSpeedFeedback();
+            return;
+        }
+        hideHoldSpeedFeedback();
+        applyingHoldSpeed = true;
+        try {
+            if (player != null) player.setPlaybackSpeed(holdSpeed.restoreSpeed());
+        } finally {
+            applyingHoldSpeed = false;
+        }
+    }
+
+    private void showHoldSpeedFeedback() {
+        if (holdSpeedFeedback == null) return;
+        holdSpeedFeedback.setVisibility(View.VISIBLE);
+    }
+
+    private void hideHoldSpeedFeedback() {
+        if (holdSpeedFeedback == null) return;
+        holdSpeedFeedback.setVisibility(View.GONE);
     }
 
     private static float normalizeSpeed(float speed) {
@@ -900,6 +970,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
 
     private void openEpisodes() {
         if (queue == null) return;
+        stopHoldSpeed();
         episodesOpen = true;
         settingsOpen = false;
         controlsVisible = false;
@@ -950,6 +1021,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
             return;
         }
         if (player == null) return;
+        stopHoldSpeed();
         gestureLayer.cancelAll();
         hideAdjustFeedbackNow();
         seekFeedback.hideNow();
@@ -966,6 +1038,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
 
     private void setFullscreen(boolean enable) {
         if (fullscreen == enable) return;
+        stopHoldSpeed();
         fullscreen = enable;
         episodesOpen = false;
         settingsOpen = false;
@@ -1057,6 +1130,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         if (player == null || dragging
                 || !player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
                 || !player.isCurrentMediaItemSeekable()) return false;
+        stopHoldSpeed();
         long duration = player.getDuration();
         if (duration <= 0L) return false;
         durationMs = duration;
@@ -1084,6 +1158,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
 
     @Override
     public void onAdjustStart(boolean brightness) {
+        stopHoldSpeed();
         seekFeedback.hideNow();
         adjustingBrightness = brightness;
         if (brightness) {
@@ -1240,6 +1315,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
 
     @Override
     protected void onSaveInstanceState(@NonNull Bundle state) {
+        stopHoldSpeed();
         savePosition();
         state.putString(CURRENT_ID, currentId);
         state.putLong(POSITION, position);
@@ -1255,6 +1331,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     @Override
     public void onConfigurationChanged(@NonNull Configuration config) {
         super.onConfigurationChanged(config);
+        stopHoldSpeed();
         gestureLayer.cancelAll();
         hideAdjustFeedbackNow();
         if (fullscreen) hideSystemUi();
@@ -1265,7 +1342,8 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (fullscreen && hasFocus) hideSystemUi();
+        if (!hasFocus) stopHoldSpeed();
+        else if (fullscreen) hideSystemUi();
     }
 
     @Override
@@ -1276,6 +1354,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         if (requested == null || requested.trim().isEmpty()) return;
         setIntent(intent);
         requested = requested.trim();
+        stopHoldSpeed();
         currentId = requested;
         resumeSavedPosition = true;
         position = 0;
@@ -1297,10 +1376,17 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     }
 
     @Override
+    protected void onPause() {
+        stopHoldSpeed();
+        super.onPause();
+    }
+
+    @Override
     protected void onStop() {
         loadGeneration++;
         controllerGeneration++;
         handler.removeCallbacks(progressTicker);
+        stopHoldSpeed();
         gestureLayer.cancelAll();
         cancelHide();
         hideAdjustFeedbackNow();
@@ -1318,6 +1404,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         handler.removeCallbacksAndMessages(null);
         reader.shutdownNow();
         controllerGeneration++;
+        stopHoldSpeed();
         releaseController();
         super.onDestroy();
     }

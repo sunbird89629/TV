@@ -7,6 +7,7 @@
     <string name="offline_player_downloaded">已下载</string>
     <string name="offline_player_speed_title">播放速度</string>
     <string name="offline_player_speed_toast">倍速 %1$s</string>
+    <string name="offline_player_hold_speed_feedback">2× 倍速播放</string>
     <string name="offline_player_prev_episode">上一集</string>
     <string name="offline_player_next_episode">下一集</string>
     <string name="offline_player_first_episode">已经是第 1 集</string>
