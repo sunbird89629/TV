@@ -190,9 +190,12 @@ public final class VodSourceResolver implements SourceResolver, FollowSource, Of
                         followFailed(activity);
                         return;
                     }
+                    // The trampoline lives in its own isolated task and this launch has no
+                    // NEW_TASK flag, so singleTop VideoActivity cannot resolve back into an
+                    // existing pinned default-affinity task.
                     VideoActivity.openFromDownloads(activity, siteKey, vodId, resolvedTitle,
                             lineKey, resolvedName, resolvedKey, expectedFingerprint);
-                    finishTrampoline(activity);
+                    FollowReminderActivity.closeTrampoline(activity, true);
                 });
             } catch (Exception error) {
                 fail(activity, generation);
@@ -216,11 +219,7 @@ public final class VodSourceResolver implements SourceResolver, FollowSource, Of
     private static void followFailed(Activity activity) {
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         FollowReminderActivity.showUnavailable(activity);
-        finishTrampoline(activity);
-    }
-
-    private static void finishTrampoline(Activity activity) {
-        if (activity instanceof FollowReminderActivity) activity.finish();
+        FollowReminderActivity.closeTrampoline(activity, false);
     }
 
     @Override

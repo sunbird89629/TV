@@ -38,7 +38,8 @@
             android:name=".FollowReminderActivity"
             android:exported="false"
             android:launchMode="singleTop"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+            android:taskAffinity="${applicationId}.follow_reminder"
+            android:theme="@style/Theme.FongMi.Downloads.FollowReminder" />
 
         <activity
             android:name=".OfflinePlayerActivity"

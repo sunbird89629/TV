@@ -17,6 +17,11 @@
         <item name="colorOnError">@color/offline_white</item>
     </style>
 
+    <style name="Theme.FongMi.Downloads.FollowReminder" parent="Theme.FongMi.Downloads">
+        <item name="android:windowIsTranslucent">false</item>
+        <item name="android:windowBackground">@color/offline_white</item>
+    </style>
+
     <style name="TextAppearance.Offline.Title" parent="TextAppearance.Material3.TitleSmall">
         <item name="android:textSize">14sp</item>
         <item name="android:fontFamily">sans-serif-medium</item>

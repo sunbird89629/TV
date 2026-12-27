@@ -23,9 +23,7 @@ public final class FollowReminderActivity extends Activity {
     static Intent notificationIntent(Context context, String reminderId) {
         Intent intent = new Intent(context, FollowReminderActivity.class)
                 .setAction(ACTION_OPEN_FOLLOW_REMINDER)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                        | Intent.FLAG_ACTIVITY_CLEAR_TOP
-                        | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                .addFlags(FollowReminderTaskBoundary.NOTIFICATION_FLAGS);
         String id = reminderId == null ? "" : reminderId.trim();
         if (!id.isEmpty()) intent.putExtra(EXTRA_REMINDER_ID, id);
         return intent;
@@ -35,19 +33,35 @@ public final class FollowReminderActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         String id = getIntent() == null ? null : getIntent().getStringExtra(EXTRA_REMINDER_ID);
-        if (routeInternal(this, id) != RouteResult.ASYNC_ONLINE) finish();
+        RouteResult result = routeInternal(this, id);
+        if (result != RouteResult.ASYNC_ONLINE) {
+            closeTrampoline(this, result == RouteResult.OPENED);
+        }
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (intent == null) {
-            finish();
+            closeTrampoline(this, false);
             return;
         }
         setIntent(intent);
-        if (routeInternal(this, intent.getStringExtra(EXTRA_REMINDER_ID))
-                != RouteResult.ASYNC_ONLINE) finish();
+        RouteResult result = routeInternal(this, intent.getStringExtra(EXTRA_REMINDER_ID));
+        if (result != RouteResult.ASYNC_ONLINE) {
+            closeTrampoline(this, result == RouteResult.OPENED);
+        }
+    }
+
+    /**
+     * Closes only the notification trampoline. A successful route leaves the destination in the
+     * same foreground task; a failed route removes the otherwise empty trampoline task so no blank
+     * entry remains in recents.
+     */
+    public static void closeTrampoline(@Nullable Activity activity, boolean destinationStarted) {
+        if (!(activity instanceof FollowReminderActivity)) return;
+        if (!destinationStarted && activity.isTaskRoot()) activity.finishAndRemoveTask();
+        else activity.finish();
     }
 
     /**
