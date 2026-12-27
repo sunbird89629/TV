@@ -36,7 +36,6 @@ import com.fongmi.android.tv.impl.Callback;
 import com.fongmi.android.tv.model.SiteViewModel;
 import com.fongmi.download.DownloadListActivity;
 import com.fongmi.download.FollowReminderHome;
-import com.fongmi.download.FollowReminderNotifier;
 import com.fongmi.android.tv.player.extractor.Source;
 import com.fongmi.android.tv.playback.ExternalPlayback;
 import com.fongmi.android.tv.receiver.ShortcutReceiver;
@@ -106,7 +105,6 @@ public class HomeActivity extends BaseActivity implements NavigationBarView.OnIt
     @Override
     protected void onResume() {
         super.onResume();
-        FollowReminderNotifier.notifyPending(this);
         FollowReminderHome.showIfPending(this);
     }
 

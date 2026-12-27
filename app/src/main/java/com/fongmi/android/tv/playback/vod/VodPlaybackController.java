@@ -798,13 +798,52 @@ public class VodPlaybackController {
 
     private void restoreDetail(VodPlayRequest activeRequest, History history) {
         String initialLine = host.takeInitialVodLine();
-        if (initialLine != null && !initialLine.isEmpty()) selectInitialLine(initialLine, history);
-        else if (!host.getVodPlayId().isEmpty()) requestPlayId(history);
+        if (initialLine != null && !initialLine.isEmpty()) {
+            if (!host.isInitialVodSourceCurrent()) {
+                showMissingEpisode(history, R.string.error_episode_not_found);
+                return;
+            }
+            String exactEpisode = host.getVodPlayId();
+            if (!exactEpisode.isEmpty()) {
+                if (!selectInitialEpisode(initialLine, exactEpisode, history)) return;
+            } else {
+                selectInitialLine(initialLine, history);
+            }
+        } else if (!host.getVodPlayId().isEmpty()) requestPlayId(history);
         else if (restorePlaybackSelection(activeRequest)) publishPlaybackMetadata(state.getEpisode());
         else if (host.getVodMark().isEmpty() && SourceUrl.isResolved(history.getEpisodeUrl())) requestSavedEpisode(history);
         else selectFlag(history.getFlag(), true);
         if (history.isRevSort()) reverseEpisode(true);
         if (state.getPlayingRequest() != null && !host.hasPlaybackSession()) requestSelectedEpisode();
+    }
+
+    /**
+     * Resolves an explicit follow/offline route by the exact source episode key. Duplicate display
+     * names must never select another episode; a disappeared line or episode fails closed.
+     */
+    private boolean selectInitialEpisode(String lineKey, String episodeKey, History history) {
+        Flag line = findFlag(Flag.create(lineKey));
+        if (line == null || line.getEpisodes().isEmpty()) {
+            showMissingEpisode(history, R.string.error_original_line_missing);
+            return false;
+        }
+        String wanted = episodeKey == null ? "" : episodeKey.trim();
+        Episode selected = null;
+        if (!wanted.isEmpty()) {
+            for (Episode episode : line.getEpisodes()) {
+                if (episode.getUrl().trim().equals(wanted)) {
+                    selected = episode;
+                    break;
+                }
+            }
+        }
+        if (selected == null) {
+            showMissingEpisode(history, R.string.error_episode_not_found);
+            return false;
+        }
+        bindFlag(line);
+        selectEpisode(selected);
+        return true;
     }
 
     private void selectInitialLine(String lineKey, History history) {

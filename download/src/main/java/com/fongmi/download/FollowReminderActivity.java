@@ -74,9 +74,14 @@ public final class FollowReminderActivity extends Activity {
         }
         if (reminder == null) return RouteResult.FAILED;
         String completedId = null;
+        boolean completedRemoved = false;
         try {
-            Download record = OfflineDownloads.get(activity).download(id);
-            if (record != null && record.state == Download.STATE_COMPLETED) completedId = id;
+            OfflineDownloads downloads = OfflineDownloads.get(activity);
+            completedRemoved = downloads.isRemoved(id);
+            Download record = downloads.download(id);
+            if (!completedRemoved && record != null && record.state == Download.STATE_COMPLETED) {
+                completedId = id;
+            }
         } catch (RuntimeException ignored) {
             // Offline availability is optional; fall back to the online route below.
         }
@@ -89,7 +94,7 @@ public final class FollowReminderActivity extends Activity {
         String fingerprint = subscription.isEmpty() ? "" : OfflineFollowStore.fingerprint(subscription);
         boolean hostAvailable = OfflineWiring.resolver() != null;
         OfflineFollowReminderRules.Route destination = OfflineFollowReminderRules.route(
-                reminder, completedId, hostAvailable, fingerprint);
+                reminder, completedId, completedRemoved, hostAvailable, fingerprint);
         switch (destination) {
             case OFFLINE -> {
                 OfflinePlayerActivity.start(activity, id);

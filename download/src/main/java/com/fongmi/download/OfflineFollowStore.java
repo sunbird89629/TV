@@ -28,8 +28,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * check. Following always checks on the fixed 2-hour schedule. Only a closed reason code is
  * persisted for a failed check; the subscription URL itself is stored as a one-way fingerprint.</p>
  *
- * <p>Writes are serialized with a process-wide lock and a synchronous commit, so a background
- * check and a foreground screen can hold their own instance and still observe each other.</p>
+ * <p>Writes are serialized with a process-wide lock. SharedPreferences apply updates the shared
+ * in-memory snapshot synchronously before the disk flush, so a background check and a foreground
+ * screen holding their own instance still observe each other immediately without a main-thread
+ * fsync; the framework flushes pending writes on lifecycle boundaries.</p>
  */
 public final class OfflineFollowStore {
 
@@ -274,7 +276,10 @@ public final class OfflineFollowStore {
 
     private boolean persist(String before, String after) {
         if (Objects.equals(before, after)) return false;
-        return preferences.edit().putString(KEY, after).commit();
+        preferences.edit().putString(KEY, after).apply();
+        cachedPayload = after;
+        cachedLibrary = null;
+        return true;
     }
 
     private Library readLibrary() {

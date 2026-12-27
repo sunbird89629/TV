@@ -235,11 +235,28 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
 
     public static void openFromDownloads(Activity activity, String key, String id, String name,
                                          String lineKey, String episodeName) {
+        openFromDownloads(activity, key, id, name, lineKey, episodeName, "", "");
+    }
+
+    /**
+     * Opens one exact episode identified by its source key and subscription fingerprint. The
+     * source key is passed in the same explicit play id used by catalogue episode links, so
+     * duplicate display names cannot select a different episode. The fingerprint is checked
+     * again after detail resolution and never persisted.
+     */
+    public static void openFromDownloads(Activity activity, String key, String id, String name,
+                                         String lineKey, String episodeName, String episodeKey,
+                                         String subscriptionFingerprint) {
         Intent intent = createIntent(activity, key, id, name, null);
         intent.putExtra("download_line", lineKey);
-        if (episodeName != null && !episodeName.trim().isEmpty()) {
+        String exact = episodeKey == null ? "" : episodeKey.trim();
+        if (!exact.isEmpty()) {
+            intent.putExtra("playId", exact);
+        } else if (episodeName != null && !episodeName.trim().isEmpty()) {
             intent.putExtra("mark", episodeName.trim());
         }
+        String fingerprint = subscriptionFingerprint == null ? "" : subscriptionFingerprint.trim();
+        if (!fingerprint.isEmpty()) intent.putExtra("download_fingerprint", fingerprint);
         activity.startActivity(intent);
     }
 
@@ -582,6 +599,17 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         String line = intent.getStringExtra("download_line");
         intent.removeExtra("download_line");
         return line;
+    }
+
+    @Override
+    public boolean isInitialVodSourceCurrent() {
+        Intent intent = getIntent();
+        String expected = Objects.toString(intent.getStringExtra("download_fingerprint"), "");
+        intent.removeExtra("download_fingerprint");
+        if (expected.isEmpty()) return true;
+        String url = VodConfig.getUrl();
+        return url != null && !url.isEmpty()
+                && expected.equals(OfflineFollowStore.fingerprint(url));
     }
 
     @Override

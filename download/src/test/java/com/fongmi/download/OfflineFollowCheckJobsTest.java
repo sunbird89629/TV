@@ -9,6 +9,8 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 import java.util.List;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 
 public class OfflineFollowCheckJobsTest {
 
@@ -73,6 +75,31 @@ public class OfflineFollowCheckJobsTest {
         assertTrue(subscribers != null && subscribers.size() == 1 && subscribers.get(0) == reopened);
         jobs.finishCommit(next.job());
         assertFalse(jobs.isChecking("follow-1"));
+    }
+
+    @Test
+    public void cancellationBeforeFutureAttachedStillCancelsSubmittedFuture() {
+        OfflineFollowCheckJobs jobs = new OfflineFollowCheckJobs();
+        Object dialog = new Object();
+        OfflineFollowCheckJobs.Job job = jobs.joinOrCreate("follow-1", dialog).job();
+        assertTrue(jobs.cancel(job, dialog));
+
+        FutureTask<Void> task = new FutureTask<>(() -> null);
+        jobs.attachFuture(job, task);
+
+        assertTrue(task.isCancelled());
+        assertSame(task, job.future);
+    }
+
+    @Test
+    public void backgroundJoinerMarksSharedJobAsBackground() {
+        OfflineFollowCheckJobs jobs = new OfflineFollowCheckJobs();
+        OfflineFollowCheckJobs.Join foreground = jobs.joinOrCreate("follow-1", new Object(), false);
+        assertFalse(foreground.job().background);
+
+        OfflineFollowCheckJobs.Join background = jobs.joinOrCreate("follow-1", new Object(), true);
+        assertSame(foreground.job(), background.job());
+        assertTrue(background.job().background);
     }
 
     @Test

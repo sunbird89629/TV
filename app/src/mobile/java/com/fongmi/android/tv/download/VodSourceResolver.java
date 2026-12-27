@@ -48,6 +48,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * The host half of a whole-series download: it knows the site, the parser and the subscription.
@@ -98,12 +99,14 @@ public final class VodSourceResolver implements SourceResolver, FollowSource, Of
         return thread;
     });
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final AtomicLong FOLLOW_OPEN_GENERATION = new AtomicLong();
 
     /**
      * Re-resolves the exact discovered episode before opening it online. The reminder carries no
      * episode URL; the current catalogue line is matched by the same one-way download id and the
-     * subscription fingerprint must still match. The player receives only the line and display
-     * episode name, never a signed link or token.
+     * subscription fingerprint must still match. The exact source episode key is then passed only
+     * through the in-memory launch intent, never persisted, so duplicate display names cannot
+     * resolve to another episode while the reminder itself still stores no episode link or token.
      */
     @Override
     public boolean openFollowEpisode(Activity activity, OfflineFollowReminder.Target target) {
@@ -114,23 +117,27 @@ public final class VodSourceResolver implements SourceResolver, FollowSource, Of
         final String vodId = target.vodId();
         final String lineKey = target.lineKey();
         final String reminderId = target.id();
+        final long generation = FOLLOW_OPEN_GENERATION.incrementAndGet();
         FOLLOW_OPEN_EXECUTOR.execute(() -> {
             try {
+                if (!isCurrent(generation)) return;
                 VodConfig.get().ensureLoaded();
+                if (!isCurrent(generation)) return;
                 String subscriptionUrl = VodConfig.getUrl();
                 if (subscriptionUrl == null || subscriptionUrl.isEmpty()
                         || !OfflineFollowStore.fingerprint(subscriptionUrl).equals(expectedFingerprint)) {
-                    fail(activity);
+                    fail(activity, generation);
                     return;
                 }
                 Site site = VodConfig.get().getSite(siteKey);
                 if (site.isEmpty() && !SiteApi.PUSH.equals(siteKey)) {
-                    fail(activity);
+                    fail(activity, generation);
                     return;
                 }
                 Result result = SiteApi.detailContent(siteKey, vodId, target.builtin());
+                if (!isCurrent(generation)) return;
                 if (result.hasMsg() || result.getVod() == null) {
-                    fail(activity);
+                    fail(activity, generation);
                     return;
                 }
                 Vod vod = result.getVod();
@@ -142,34 +149,40 @@ public final class VodSourceResolver implements SourceResolver, FollowSource, Of
                     }
                 }
                 if (matched == null) {
-                    fail(activity);
+                    fail(activity, generation);
                     return;
                 }
                 String episodeName = null;
+                String episodeKey = null;
                 for (com.fongmi.android.tv.bean.Episode episode : matched.getEpisodes()) {
                     String sourceId = episode.getUrl();
                     if (sourceId == null || sourceId.trim().isEmpty()) continue;
+                    String candidateKey = sourceId.trim();
                     DownloadTarget candidate = DownloadTarget.create(siteKey, subscriptionUrl, vodId,
-                            vod.getName(), matched.getFlag(), matched.getShow(), sourceId,
+                            vod.getName(), matched.getFlag(), matched.getShow(), candidateKey,
                             episode.getName(), target.qualityName(), target.qualityPosition());
                     if (candidate != null && reminderId.equals(candidate.getId())) {
                         episodeName = episode.getName();
+                        episodeKey = candidateKey;
                         break;
                     }
                 }
-                if (episodeName == null || episodeName.trim().isEmpty()) {
-                    fail(activity);
+                if (episodeName == null || episodeName.trim().isEmpty()
+                        || episodeKey == null || episodeKey.isEmpty()) {
+                    fail(activity, generation);
                     return;
                 }
                 String after = VodConfig.getUrl();
                 if (after == null || after.isEmpty()
                         || !OfflineFollowStore.fingerprint(after).equals(expectedFingerprint)) {
-                    fail(activity);
+                    fail(activity, generation);
                     return;
                 }
                 final String resolvedName = episodeName.trim();
+                final String resolvedKey = episodeKey;
                 final String resolvedTitle = vod.getName();
                 MAIN.post(() -> {
+                    if (!isCurrent(generation)) return;
                     if (activity.isFinishing() || activity.isDestroyed()) return;
                     String latest = VodConfig.getUrl();
                     if (latest == null || latest.isEmpty()
@@ -178,19 +191,26 @@ public final class VodSourceResolver implements SourceResolver, FollowSource, Of
                         return;
                     }
                     VideoActivity.openFromDownloads(activity, siteKey, vodId, resolvedTitle,
-                            lineKey, resolvedName);
+                            lineKey, resolvedName, resolvedKey, expectedFingerprint);
                     finishTrampoline(activity);
                 });
             } catch (Exception error) {
-                fail(activity);
+                fail(activity, generation);
             }
         });
         return true;
     }
 
-    private static void fail(Activity activity) {
-        if (activity == null) return;
-        MAIN.post(() -> followFailed(activity));
+    private static boolean isCurrent(long generation) {
+        return generation == FOLLOW_OPEN_GENERATION.get();
+    }
+
+    private static void fail(Activity activity, long generation) {
+        if (activity == null || generation != FOLLOW_OPEN_GENERATION.get()) return;
+        MAIN.post(() -> {
+            if (generation != FOLLOW_OPEN_GENERATION.get()) return;
+            followFailed(activity);
+        });
     }
 
     private static void followFailed(Activity activity) {

@@ -26,6 +26,11 @@ import java.util.Set;
  * one for the Android system notification. Delivering either entry point clears only its own flag;
  * discovering the same episode again never resets either flag. The persisted payload contains no
  * subscription URL, episode link, token or header.</p>
+ *
+ * <p>Writes update the process-wide SharedPreferences snapshot synchronously and hand the disk
+ * flush to {@link android.content.SharedPreferences.Editor#apply()}, so dedupe and click routing
+ * see the new state immediately without a main-thread fsync. The framework flushes pending
+ * writes on lifecycle boundaries, keeping durable state crash-safe.</p>
  */
 public final class OfflineFollowReminderStore {
 
@@ -122,12 +127,10 @@ public final class OfflineFollowReminderStore {
 
     private boolean persist(String before, String after) {
         if (Objects.equals(before, after)) return false;
-        boolean saved = preferences.edit().putString(KEY, after).commit();
-        if (saved) {
-            cachedPayload = after;
-            cachedReminders = null;
-        }
-        return saved;
+        preferences.edit().putString(KEY, after).apply();
+        cachedPayload = after;
+        cachedReminders = null;
+        return true;
     }
 
     private List<OfflineFollowReminder> read() {

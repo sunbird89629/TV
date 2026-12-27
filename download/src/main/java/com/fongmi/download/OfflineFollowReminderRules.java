@@ -177,9 +177,23 @@ public final class OfflineFollowReminderRules {
     public static Route route(@Nullable OfflineFollowReminder reminder,
                               @Nullable String completedDownloadId, boolean hostAvailable,
                               @Nullable String currentSubscriptionFingerprint) {
+        return route(reminder, completedDownloadId, false, hostAvailable, currentSubscriptionFingerprint);
+    }
+
+    /**
+     * Same routing decision with an explicit delete tombstone. A tombstoned download is never
+     * treated as completed offline, even if its old media3 record still says completed; the tap
+     * may still use the online route only when the current source still matches.
+     */
+    public static Route route(@Nullable OfflineFollowReminder reminder,
+                              @Nullable String completedDownloadId, boolean completedRemoved,
+                              boolean hostAvailable,
+                              @Nullable String currentSubscriptionFingerprint) {
         if (reminder == null || !reminder.hasId()) return Route.UNAVAILABLE;
         String completed = value(completedDownloadId);
-        if (!completed.isEmpty() && completed.equals(reminder.id())) return Route.OFFLINE;
+        if (!completedRemoved && !completed.isEmpty() && completed.equals(reminder.id())) {
+            return Route.OFFLINE;
+        }
         if (!hostAvailable || !reminder.routableOnline()) return Route.UNAVAILABLE;
         String current = value(currentSubscriptionFingerprint);
         if (current.isEmpty() || !current.equals(reminder.subscriptionFingerprint())) {

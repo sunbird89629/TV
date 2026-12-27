@@ -9,7 +9,7 @@ public final class OfflineFollowJobService extends JobService {
     @Override
     public boolean onStartJob(JobParameters params) {
         FollowReminderNotifier.notifyPending(this);
-        OfflineFollowChecker.runDue(this, outcomes -> jobFinished(params, false));
+        OfflineFollowChecker.runDue(this, true, outcomes -> jobFinished(params, false));
         return true;
     }
 

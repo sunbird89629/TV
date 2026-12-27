@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Future;
 
 /**
  * Pure shared-check coordination. Several callers that ask about the same follow share one job;
@@ -16,13 +17,22 @@ final class OfflineFollowCheckJobs {
     static final class Job {
         final String key;
         final List<Object> subscribers = new ArrayList<>();
-        boolean cancelled;
-        boolean committing;
-        boolean finished;
-        volatile java.util.concurrent.Future<?> future;
+        // Read by the fetch worker and the main thread; writes are serialized by this object.
+        volatile boolean cancelled;
+        volatile boolean committing;
+        volatile boolean finished;
+        // True when at least one caller asked for a scheduled/background check, so discovery
+        // may post a system notification. Foreground-only checks stay in-app.
+        volatile boolean background;
+        volatile Future<?> future;
 
         Job(String key) {
+            this(key, false);
+        }
+
+        Job(String key, boolean background) {
             this.key = key;
+            this.background = background;
         }
     }
 
@@ -32,15 +42,32 @@ final class OfflineFollowCheckJobs {
     private final Map<String, Job> active = new HashMap<>();
 
     synchronized Join joinOrCreate(String key, Object subscriber) {
+        return joinOrCreate(key, subscriber, false);
+    }
+
+    synchronized Join joinOrCreate(String key, Object subscriber, boolean background) {
         Job job = active.get(key);
         boolean created = false;
         if (job == null || job.cancelled || job.finished || job.committing) {
-            job = new Job(key);
+            job = new Job(key, background);
             active.put(key, job);
             created = true;
+        } else if (background) {
+            job.background = true;
         }
         job.subscribers.add(subscriber);
         return new Join(job, created);
+    }
+
+    /**
+     * Publishes the submitted future atomically with the cancellation check. A cancellation that
+     * arrived before the future was available still cancels it here instead of letting the old
+     * fetch continue as an orphan.
+     */
+    synchronized void attachFuture(Job job, Future<?> future) {
+        if (job == null) return;
+        job.future = future;
+        if (future != null && job.cancelled) future.cancel(true);
     }
 
     /**

@@ -107,6 +107,54 @@ public class OfflineFollowReminderRulesTest {
     }
 
     @Test
+    public void tombstonedDownloadNeverRoutesOffline() {
+        OfflineFollowReminder item = reminder("ep-hash", "follow-1", "A", "第2集", false, false);
+
+        assertEquals(Route.ONLINE, OfflineFollowReminderRules.route(
+                item, "ep-hash", true, true, FP));
+        assertEquals(Route.UNAVAILABLE, OfflineFollowReminderRules.route(
+                item, "ep-hash", true, false, FP));
+        assertEquals(Route.UNAVAILABLE, OfflineFollowReminderRules.route(
+                item, "ep-hash", true, true, "changed"));
+        // Without a tombstone the same completed record keeps the offline preference.
+        assertEquals(Route.OFFLINE, OfflineFollowReminderRules.route(
+                item, "ep-hash", false, false, "changed"));
+    }
+
+    @Test
+    public void foregroundDiscoveryKeepsOnlyTheInAppPrompt() {
+        DownloadTarget target = DownloadTarget.create("site", "https://sub.example/?token=secret",
+                "vod-1", "三体", "line-1", "Line", "ep-1", "第2集", "1080P", 0);
+        assertNotNull(target);
+        OfflineFollowStore.Follow follow = new OfflineFollowStore.Follow("follow-1", "三体",
+                "site", "vod-1", "line-1", "Line", "1080P", 0, false, false,
+                OfflineFollowStore.fingerprint("https://sub.example/?token=secret"), 1L, 1L, 1L,
+                null, List.of(new OfflineFollowStore.KnownEpisode("old", "第1集")), "第1集",
+                List.of());
+
+        OfflineFollowReminder foreground = OfflineFollowReminder.discovered(
+                follow, target, "第2集", 1L, false);
+        OfflineFollowReminder background = OfflineFollowReminder.discovered(
+                follow, target, "第2集", 2L, true);
+
+        assertNotNull(foreground);
+        assertNotNull(background);
+        assertTrue(foreground.homePending());
+        assertFalse(foreground.systemPending());
+        assertTrue(background.homePending());
+        assertTrue(background.systemPending());
+
+        // The in-app discovery still dedupes against later background discovery of the same id,
+        // and the existing entry keeps its in-app-only flags.
+        OfflineFollowReminderRules.MergeResult merged = OfflineFollowReminderRules.mergeDiscovered(
+                List.of(foreground), List.of(background));
+        assertTrue(merged.added().isEmpty());
+        assertEquals(1, merged.all().size());
+        assertTrue(merged.all().get(0).homePending());
+        assertFalse(merged.all().get(0).systemPending());
+    }
+
+    @Test
     public void incompleteKeysFailClosedInsteadOfOpeningWrongEpisode() {
         OfflineFollowReminder broken = new OfflineFollowReminder("id", "follow", "A", "第2集",
                 "", "", "", "", "", 0, false, false, FP, 1L, false, false);

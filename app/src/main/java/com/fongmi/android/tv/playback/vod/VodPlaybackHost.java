@@ -30,6 +30,14 @@ public interface VodPlaybackHost {
         return null;
     }
 
+    /**
+     * True when an optional exact initial route still belongs to the current subscription.
+     * Hosts without a subscription identity keep the legacy behavior.
+     */
+    default boolean isInitialVodSourceCurrent() {
+        return true;
+    }
+
     String getVodPlayId();
 
     void clearVodPlayId();

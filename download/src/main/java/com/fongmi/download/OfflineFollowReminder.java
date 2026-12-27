@@ -35,6 +35,17 @@ public record OfflineFollowReminder(String id, String followId, String title, St
     public static OfflineFollowReminder discovered(OfflineFollowStore.Follow follow,
                                                    DownloadTarget target, @Nullable String episodeName,
                                                    long now) {
+        return discovered(follow, target, episodeName, now, true);
+    }
+
+    /**
+     * Creates one discovery record. Foreground checks pass {@code notifySystem == false} so the
+     * episode still reaches the independently deduped in-app prompt but never creates a system
+     * notification. Only scheduled/background discovery keeps the system flag pending.
+     */
+    public static OfflineFollowReminder discovered(OfflineFollowStore.Follow follow,
+                                                   DownloadTarget target, @Nullable String episodeName,
+                                                   long now, boolean notifySystem) {
         if (follow == null || target == null || target.getId().isEmpty()) return null;
         String name = clean(episodeName);
         if (name.isEmpty()) name = target.getEpisodeName();
@@ -44,7 +55,7 @@ public record OfflineFollowReminder(String id, String followId, String title, St
                 target.getSiteKey(), target.getVodId(), target.getLineKey(),
                 target.getLineName(), target.getQualityName(),
                 qualityPosition(target.getQualityKey()), follow.builtin(), follow.useParse(),
-                follow.subscriptionFingerprint(), now, true, true);
+                follow.subscriptionFingerprint(), now, true, notifySystem);
     }
 
     public boolean hasId() {

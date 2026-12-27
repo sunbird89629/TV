@@ -108,12 +108,18 @@ public final class OfflineFollowChecker {
     }
 
     /**
-     * Starts or joins one shared check and returns this caller's cancellable subscription.
-     * Cancelling it does not affect other callers that joined the same follow check.
+     * Starts or joins one shared foreground check and returns this caller's cancellable
+     * subscription. Cancelling it does not affect other callers that joined the same follow check.
      */
     @Nullable
     public static Handle checkHandle(Context context, @Nullable String followId,
                                      @Nullable Callback callback) {
+        return checkHandle(context, followId, callback, false);
+    }
+
+    @Nullable
+    private static Handle checkHandle(Context context, @Nullable String followId,
+                                      @Nullable Callback callback, boolean background) {
         Context app = application(context);
         if (app == null || followId == null || followId.trim().isEmpty()) return null;
         String key = followId.trim();
@@ -130,7 +136,7 @@ public final class OfflineFollowChecker {
             return null;
         }
         Slot slot = new Slot(callback);
-        OfflineFollowCheckJobs.Join join = JOBS.joinOrCreate(key, slot);
+        OfflineFollowCheckJobs.Join join = JOBS.joinOrCreate(key, slot, background);
         Handle handle = new Handle(join.job(), slot);
         if (join.created()) launch(app, join.job(), follow);
         return handle;
@@ -149,7 +155,7 @@ public final class OfflineFollowChecker {
         } catch (RuntimeException ignored) {
             // Nothing to check.
         }
-        runSequence(app, ids, 0, new ArrayList<>(), callback);
+        runSequence(app, ids, 0, new ArrayList<>(), false, callback);
     }
 
     /**
@@ -157,6 +163,15 @@ public final class OfflineFollowChecker {
      * switch. Runs on the main thread for the due selection; callbacks are main thread.
      */
     public static void runDue(Context context, @Nullable AllCallback callback) {
+        runDue(context, false, callback);
+    }
+
+    /**
+     * Same due selection with an explicit trigger. Only a scheduled/background check
+     * ({@code background == true}) may post system notifications; foreground discoveries are
+     * kept for the independently deduped in-app prompt.
+     */
+    public static void runDue(Context context, boolean background, @Nullable AllCallback callback) {
         Context app = application(context);
         if (app == null) {
             deliverAll(callback, List.of());
@@ -181,7 +196,7 @@ public final class OfflineFollowChecker {
             deliverAll(callback, List.of());
             return;
         }
-        runSequence(app, ids, 0, new ArrayList<>(), callback);
+        runSequence(app, ids, 0, new ArrayList<>(), background, callback);
     }
 
     private static void launch(Context app, OfflineFollowCheckJobs.Job job,
@@ -218,15 +233,15 @@ public final class OfflineFollowChecker {
                 Throwable error = fetchError;
                 MAIN.post(() -> onFetchFinished(app, job, result, failure, error));
             });
-            job.future = future;
-            if (job.cancelled) future.cancel(true);
+            JOBS.attachFuture(job, future);
         } catch (RuntimeException error) {
             MAIN.post(() -> onFetchFinished(app, job, null, OfflineFollowStore.Reason.NETWORK, error));
         }
     }
 
     private static void runSequence(Context app, List<String> ids, int index,
-                                    List<Outcome> outcomes, @Nullable AllCallback callback) {
+                                    List<Outcome> outcomes, boolean background,
+                                    @Nullable AllCallback callback) {
         if (index >= ids.size()) {
             deliverAll(callback, outcomes);
             return;
@@ -234,8 +249,8 @@ public final class OfflineFollowChecker {
         String id = ids.get(index);
         checkHandle(app, id, outcome -> {
             outcomes.add(outcome);
-            runSequence(app, ids, index + 1, outcomes, callback);
-        });
+            runSequence(app, ids, index + 1, outcomes, background, callback);
+        }, background);
     }
 
     private static void onFetchFinished(Context app, OfflineFollowCheckJobs.Job job,
@@ -246,7 +261,7 @@ public final class OfflineFollowChecker {
         if (subscribers == null) return;
         Outcome outcome;
         try {
-            outcome = commit(app, job.key, snapshot, failure, failureError);
+            outcome = commit(app, job.key, snapshot, failure, failureError, job.background);
         } finally {
             JOBS.finishCommit(job);
         }
@@ -260,7 +275,7 @@ public final class OfflineFollowChecker {
     private static Outcome commit(Context app, String followId,
                                   @Nullable FollowSource.Snapshot snapshot,
                                   @Nullable OfflineFollowStore.Reason failure,
-                                  @Nullable Throwable failureError) {
+                                  @Nullable Throwable failureError, boolean background) {
         try {
             OfflineFollowStore store = new OfflineFollowStore(app);
             OfflineFollowStore.Follow follow = store.find(followId);
@@ -301,8 +316,10 @@ public final class OfflineFollowChecker {
                 }
                 batchEpisodes.add(new OfflineSeriesDownloads.Episode(target, episode.key(), null));
                 added.add(new OfflineFollowStore.AddedEpisode(target.getId(), episode.name()));
+                // Foreground discovery still records the independently deduped in-app prompt,
+                // but only a scheduled/background discovery is allowed to create a system notice.
                 OfflineFollowReminder discovered = OfflineFollowReminder.discovered(
-                        follow, target, episode.name(), now);
+                        follow, target, episode.name(), now, background);
                 if (discovered != null && discovered.hasId()) discoveries.add(discovered);
             }
             if (batchEpisodes.isEmpty()) {
@@ -319,10 +336,12 @@ public final class OfflineFollowChecker {
                 } catch (RuntimeException ignored) {
                     // A reminder storage failure must not block the approved auto-download rule.
                 }
-                try {
-                    FollowReminderNotifier.notifyPending(app);
-                } catch (RuntimeException ignored) {
-                    // Permission denial or vendor policy must not fail the check.
+                if (background) {
+                    try {
+                        FollowReminderNotifier.notifyPending(app);
+                    } catch (RuntimeException ignored) {
+                        // Permission denial or vendor policy must not fail the check.
+                    }
                 }
             }
             OfflineSeriesDownloads.Batch batch = new OfflineSeriesDownloads.Batch(follow.id(),
