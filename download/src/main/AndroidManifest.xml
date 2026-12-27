@@ -35,6 +35,12 @@
             android:theme="@style/Theme.FongMi.Downloads" />
 
         <activity
+            android:name=".FollowReminderActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <activity
             android:name=".OfflinePlayerActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"
             android:exported="false"

@@ -233,6 +233,16 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
         activity.startActivity(intent);
     }
 
+    public static void openFromDownloads(Activity activity, String key, String id, String name,
+                                         String lineKey, String episodeName) {
+        Intent intent = createIntent(activity, key, id, name, null);
+        intent.putExtra("download_line", lineKey);
+        if (episodeName != null && !episodeName.trim().isEmpty()) {
+            intent.putExtra("mark", episodeName.trim());
+        }
+        activity.startActivity(intent);
+    }
+
     private static Intent createIntent(Activity activity, String key, Vod item) {
         Intent intent = createIntent(activity, key, item.getId(), item.getName(), item.getPic());
         intent.putExtra("playId", item.getPlayId());
@@ -353,7 +363,7 @@ public class VideoActivity extends PlaybackActivity implements Clock.Callback, T
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (TextUtils.isEmpty(intent.getStringExtra("id")) || (isSameVideo(intent) && !intent.hasExtra("history") && TextUtils.isEmpty(intent.getStringExtra("playId")))) return;
+        if (TextUtils.isEmpty(intent.getStringExtra("id")) || (isSameVideo(intent) && !intent.hasExtra("history") && TextUtils.isEmpty(intent.getStringExtra("playId")) && TextUtils.equals(Objects.toString(intent.getStringExtra("mark"), ""), getMark()))) return;
         externalPlaybackCompleted = false;
         mBinding.swipeLayout.setRefreshing(true);
         saveHistory(true);

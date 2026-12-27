@@ -12,6 +12,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.FrameLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -31,7 +32,11 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Manage bottom sheet: status, check now and cancel follow. */
+/**
+ * Manage bottom sheet: status, one automatic check on open, inline outcome and cancel/close.
+ * Closing the sheet only detaches this sheet's shared-check subscription; follow state, periodic
+ * checking and already queued downloads are untouched.
+ */
 public final class FollowManageDialog {
 
     private FollowManageDialog() {
@@ -64,10 +69,17 @@ public final class FollowManageDialog {
         private TextView badge;
         private TextView statusTitle;
         private TextView statusMeta;
+        private View checkState;
+        private ProgressBar progress;
+        private TextView checkMessage;
         private TextView cancel;
-        private TextView check;
+        private TextView close;
 
-        private boolean checking;
+        private boolean autoCheckStarted;
+        private boolean closed;
+        private boolean outcomeReceived;
+        @Nullable
+        private OfflineFollowChecker.Handle checkHandle;
 
         private final OfflineFollowStore.Listener followListener = this::refresh;
         private final DownloadManager.Listener downloadListener = new DownloadManager.Listener() {
@@ -127,6 +139,7 @@ public final class FollowManageDialog {
             store.addListener(followListener);
             if (downloads != null) downloads.manager().addListener(downloadListener);
             refresh();
+            beginAutoCheck();
         }
 
         private void bind(View root) {
@@ -134,11 +147,14 @@ public final class FollowManageDialog {
             badge = root.findViewById(R.id.follow_manage_badge);
             statusTitle = root.findViewById(R.id.follow_manage_status_title);
             statusMeta = root.findViewById(R.id.follow_manage_status_meta);
+            checkState = root.findViewById(R.id.follow_manage_check_state);
+            progress = root.findViewById(R.id.follow_manage_progress);
+            checkMessage = root.findViewById(R.id.follow_manage_check_message);
             cancel = root.findViewById(R.id.follow_manage_cancel);
-            check = root.findViewById(R.id.follow_manage_check);
+            close = root.findViewById(R.id.follow_manage_close);
 
             cancel.setOnClickListener(view -> confirmCancel());
-            check.setOnClickListener(view -> startCheck());
+            close.setOnClickListener(view -> closeNow());
         }
 
         private void bindInsets(View root) {
@@ -153,6 +169,7 @@ public final class FollowManageDialog {
         }
 
         private void refresh() {
+            if (closed) return;
             OfflineFollowStore.Follow follow = store == null ? null : store.find(followId);
             if (follow == null) {
                 if (dialog != null && dialog.isShowing()) dialog.dismiss();
@@ -161,18 +178,68 @@ public final class FollowManageDialog {
             subtitle.setText(OfflineFollowUi.subtitle(activity, follow.title(), follow.latestName(),
                     follow.lineLabel()));
             badge.setText(R.string.offline_follow_following);
-            renderCheckButton();
             refreshStatusAsync();
         }
 
-        private void renderCheckButton() {
-            if (check == null) return;
-            check.setText(checking ? R.string.offline_follow_checking : R.string.offline_follow_check_now);
-            check.setEnabled(!checking);
-            check.setAlpha(checking ? 0.6f : 1f);
+        private void beginAutoCheck() {
+            if (autoCheckStarted || closed) return;
+            autoCheckStarted = true;
+            renderChecking();
+            OfflineFollowChecker.Handle handle = OfflineFollowChecker.checkHandle(
+                    activity.getApplicationContext(), followId, this::onCheckOutcome);
+            if (handle == null) {
+                if (!outcomeReceived && !closed) renderResult(R.string.offline_follow_manage_result_failed, true);
+                return;
+            }
+            checkHandle = outcomeReceived ? null : handle;
+            if (outcomeReceived) handle.cancel();
+        }
+
+        private void renderChecking() {
+            if (checkState == null || closed) return;
+            checkState.setVisibility(View.VISIBLE);
+            progress.setVisibility(View.VISIBLE);
+            checkMessage.setTextColor(ContextCompat.getColor(activity, R.color.offline_secondary));
+            checkMessage.setText(R.string.offline_follow_manage_checking_new);
+        }
+
+        private void renderResult(int messageRes, boolean failure) {
+            if (checkState == null || closed) return;
+            checkState.setVisibility(View.VISIBLE);
+            progress.setVisibility(View.GONE);
+            checkMessage.setTextColor(ContextCompat.getColor(activity,
+                    failure ? R.color.offline_red : R.color.offline_black));
+            checkMessage.setText(messageRes);
+        }
+
+        private void onCheckOutcome(OfflineFollowChecker.Outcome outcome) {
+            outcomeReceived = true;
+            checkHandle = null;
+            if (closed || dialog == null || !dialog.isShowing()) return;
+            if (outcome.result() == OfflineFollowChecker.Result.NOT_FOLLOWING) {
+                dialog.dismiss();
+                return;
+            }
+            switch (outcome.result()) {
+                case ADDED -> {
+                    checkState.setVisibility(View.VISIBLE);
+                    progress.setVisibility(View.GONE);
+                    checkMessage.setTextColor(ContextCompat.getColor(activity, R.color.offline_black));
+                    checkMessage.setText(activity.getString(R.string.offline_follow_manage_result_added,
+                            Math.max(0, outcome.added())));
+                }
+                case UP_TO_DATE -> renderResult(R.string.offline_follow_manage_result_up_to_date, false);
+                case FAILED -> renderResult(R.string.offline_follow_manage_result_failed, true);
+                case ALREADY_CHECKING -> renderChecking();
+                default -> {
+                }
+            }
+            refresh();
+            notifyChanged();
         }
 
         private void refreshStatusAsync() {
+            if (closed) return;
             OfflineFollowStore.Follow snapshot = store == null ? null : store.find(followId);
             if (snapshot == null) {
                 if (dialog != null && dialog.isShowing()) dialog.dismiss();
@@ -199,7 +266,7 @@ public final class FollowManageDialog {
                     // Best effort.
                 }
                 main.post(() -> {
-                    if (dialog == null || !dialog.isShowing()) return;
+                    if (closed || dialog == null || !dialog.isShowing()) return;
                     OfflineFollowStore.Follow current = store.find(followId);
                     if (current != null) updateStatus(current, records);
                 });
@@ -215,27 +282,16 @@ public final class FollowManageDialog {
             statusMeta.setText(OfflineFollowUi.manageMeta(activity, follow, now));
         }
 
-        private void startCheck() {
-            if (checking) return;
-            checking = true;
-            renderCheckButton();
-            boolean started = OfflineFollowChecker.check(activity.getApplicationContext(), followId, outcome -> {
-                checking = false;
-                if (dialog == null || !dialog.isShowing()) return;
-                renderCheckButton();
-                String message = OfflineFollowUi.toastForOutcome(activity, outcome);
-                if (!message.isEmpty()) Toast.makeText(activity, message, Toast.LENGTH_SHORT).show();
-                if (outcome.result() == OfflineFollowChecker.Result.NOT_FOLLOWING) {
-                    dialog.dismiss();
-                    return;
-                }
-                refresh();
-                notifyChanged();
-            });
-            if (!started && checking) {
-                checking = false;
-                renderCheckButton();
-            }
+        private void closeNow() {
+            cancelOwnCheck();
+            closed = true;
+            if (dialog != null && dialog.isShowing()) dialog.dismiss();
+        }
+
+        private void cancelOwnCheck() {
+            OfflineFollowChecker.Handle handle = checkHandle;
+            checkHandle = null;
+            if (handle != null) handle.cancel();
         }
 
         private void confirmCancel() {
@@ -268,6 +324,8 @@ public final class FollowManageDialog {
         }
 
         private void cleanup() {
+            closed = true;
+            cancelOwnCheck();
             if (store != null) store.removeListener(followListener);
             if (downloads != null) {
                 try {

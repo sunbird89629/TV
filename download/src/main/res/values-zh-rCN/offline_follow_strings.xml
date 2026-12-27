@@ -66,4 +66,9 @@
     <string name="offline_follow_time_hours">%1$d 小时前</string>
     <string name="offline_follow_time_yesterday">昨天 %1$s</string>
     <string name="offline_follow_time_date">%1$d月%2$d日 %3$s</string>
+    <string name="offline_follow_close">关闭</string>
+    <string name="offline_follow_manage_checking_new">正在检查新剧集…</string>
+    <string name="offline_follow_manage_result_added">发现 %1$d 集新剧集</string>
+    <string name="offline_follow_manage_result_up_to_date">暂无新剧集</string>
+    <string name="offline_follow_manage_result_failed">检查失败</string>
 </resources>

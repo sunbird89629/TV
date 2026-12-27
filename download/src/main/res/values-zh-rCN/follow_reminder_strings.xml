@@ -1,0 +1,18 @@
+<resources>
+    <string name="follow_reminder_channel_name">追剧新集提醒</string>
+    <string name="follow_reminder_channel_description">已追剧集出现新集时提醒</string>
+    <string name="follow_reminder_notification_title">《%1$s》有新集</string>
+    <string name="follow_reminder_notification_single">新集：%1$s</string>
+    <string name="follow_reminder_notification_multi">最新：%1$s · 共 %2$d 集更新</string>
+    <string name="follow_reminder_source_unavailable">来源已变化或不可用，请打开剧集在线播放</string>
+    <string name="follow_reminder_home_single_title">《%1$s》有新集</string>
+    <string name="follow_reminder_home_single_message">更新至%2$s，点击直接播放新集</string>
+    <string name="follow_reminder_home_single_message_multi">更新 %2$d 集，最新：%3$s，点击直接播放</string>
+    <string name="follow_reminder_home_watch">立即播放</string>
+    <string name="follow_reminder_home_multi_title">追剧更新</string>
+    <string name="follow_reminder_home_multi_message">《%1$s》等 %2$d 部追剧有新集，点击选择要看的剧</string>
+    <string name="follow_reminder_home_choose">选择要看的剧</string>
+    <string name="follow_reminder_series_single">%1$s · %2$s</string>
+    <string name="follow_reminder_series_multi">%1$s · %2$s（共 %3$d 集更新）</string>
+    <string name="follow_reminder_close">关闭</string>
+</resources>

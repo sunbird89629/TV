@@ -2,6 +2,8 @@ package com.fongmi.android.tv.download;
 
 import android.app.Activity;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
 
 import androidx.annotation.Nullable;
 
@@ -29,6 +31,8 @@ import com.fongmi.download.DownloadRejection;
 import com.fongmi.download.DownloadTarget;
 import com.fongmi.download.FollowSource;
 import com.fongmi.download.OfflineArtwork;
+import com.fongmi.download.FollowReminderActivity;
+import com.fongmi.download.OfflineFollowReminder;
 import com.fongmi.download.OfflineFollowStore;
 import com.fongmi.download.OfflineSeriesDownloads;
 import com.fongmi.download.OfflineSeriesStore;
@@ -42,6 +46,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * The host half of a whole-series download: it knows the site, the parser and the subscription.
@@ -84,6 +90,117 @@ public final class VodSourceResolver implements SourceResolver, FollowSource, Of
                 || (bind(siteKey) == null && !SiteApi.PUSH.equals(siteKey))) return false;
         VideoActivity.openFromDownloads(activity, siteKey, target.getVodId(), target.getVodName(), target.getLineKey());
         return true;
+    }
+
+    private static final ExecutorService FOLLOW_OPEN_EXECUTOR = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "follow-reminder-open");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
+    /**
+     * Re-resolves the exact discovered episode before opening it online. The reminder carries no
+     * episode URL; the current catalogue line is matched by the same one-way download id and the
+     * subscription fingerprint must still match. The player receives only the line and display
+     * episode name, never a signed link or token.
+     */
+    @Override
+    public boolean openFollowEpisode(Activity activity, OfflineFollowReminder.Target target) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return false;
+        if (target == null || !target.routableOnline()) return false;
+        final String expectedFingerprint = target.subscriptionFingerprint();
+        final String siteKey = target.siteKey();
+        final String vodId = target.vodId();
+        final String lineKey = target.lineKey();
+        final String reminderId = target.id();
+        FOLLOW_OPEN_EXECUTOR.execute(() -> {
+            try {
+                VodConfig.get().ensureLoaded();
+                String subscriptionUrl = VodConfig.getUrl();
+                if (subscriptionUrl == null || subscriptionUrl.isEmpty()
+                        || !OfflineFollowStore.fingerprint(subscriptionUrl).equals(expectedFingerprint)) {
+                    fail(activity);
+                    return;
+                }
+                Site site = VodConfig.get().getSite(siteKey);
+                if (site.isEmpty() && !SiteApi.PUSH.equals(siteKey)) {
+                    fail(activity);
+                    return;
+                }
+                Result result = SiteApi.detailContent(siteKey, vodId, target.builtin());
+                if (result.hasMsg() || result.getVod() == null) {
+                    fail(activity);
+                    return;
+                }
+                Vod vod = result.getVod();
+                Flag matched = null;
+                for (Flag flag : vod.getFlags()) {
+                    if (flag.getFlag().equals(lineKey)) {
+                        matched = flag;
+                        break;
+                    }
+                }
+                if (matched == null) {
+                    fail(activity);
+                    return;
+                }
+                String episodeName = null;
+                for (com.fongmi.android.tv.bean.Episode episode : matched.getEpisodes()) {
+                    String sourceId = episode.getUrl();
+                    if (sourceId == null || sourceId.trim().isEmpty()) continue;
+                    DownloadTarget candidate = DownloadTarget.create(siteKey, subscriptionUrl, vodId,
+                            vod.getName(), matched.getFlag(), matched.getShow(), sourceId,
+                            episode.getName(), target.qualityName(), target.qualityPosition());
+                    if (candidate != null && reminderId.equals(candidate.getId())) {
+                        episodeName = episode.getName();
+                        break;
+                    }
+                }
+                if (episodeName == null || episodeName.trim().isEmpty()) {
+                    fail(activity);
+                    return;
+                }
+                String after = VodConfig.getUrl();
+                if (after == null || after.isEmpty()
+                        || !OfflineFollowStore.fingerprint(after).equals(expectedFingerprint)) {
+                    fail(activity);
+                    return;
+                }
+                final String resolvedName = episodeName.trim();
+                final String resolvedTitle = vod.getName();
+                MAIN.post(() -> {
+                    if (activity.isFinishing() || activity.isDestroyed()) return;
+                    String latest = VodConfig.getUrl();
+                    if (latest == null || latest.isEmpty()
+                            || !OfflineFollowStore.fingerprint(latest).equals(expectedFingerprint)) {
+                        followFailed(activity);
+                        return;
+                    }
+                    VideoActivity.openFromDownloads(activity, siteKey, vodId, resolvedTitle,
+                            lineKey, resolvedName);
+                    finishTrampoline(activity);
+                });
+            } catch (Exception error) {
+                fail(activity);
+            }
+        });
+        return true;
+    }
+
+    private static void fail(Activity activity) {
+        if (activity == null) return;
+        MAIN.post(() -> followFailed(activity));
+    }
+
+    private static void followFailed(Activity activity) {
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+        FollowReminderActivity.showUnavailable(activity);
+        finishTrampoline(activity);
+    }
+
+    private static void finishTrampoline(Activity activity) {
+        if (activity instanceof FollowReminderActivity) activity.finish();
     }
 
     @Override

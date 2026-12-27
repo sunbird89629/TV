@@ -41,6 +41,16 @@ public interface SourceResolver {
     }
 
     /**
+     * Opens one exact follow-reminder episode online in the host player. Called on the main
+     * thread. The target carries only safe catalogue identity and a one-way fingerprint, never a
+     * subscription URL, signed episode link, token or header. Returning {@code false} means the
+     * source changed or the host could not start the route; the caller reports it gracefully.
+     */
+    default boolean openFollowEpisode(Activity activity, OfflineFollowReminder.Target target) {
+        return false;
+    }
+
+    /**
      * Resolves one snapshotted episode without widening eligibility.
      *
      * @throws Exception for a transient failure that may be retried; a permanent condition must be

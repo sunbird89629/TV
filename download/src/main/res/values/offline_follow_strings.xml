@@ -66,4 +66,9 @@
     <string name="offline_follow_time_hours">%1$d h ago</string>
     <string name="offline_follow_time_yesterday">yesterday %1$s</string>
     <string name="offline_follow_time_date">%1$d/%2$d %3$s</string>
+    <string name="offline_follow_close">Close</string>
+    <string name="offline_follow_manage_checking_new">Checking for new episodes…</string>
+    <string name="offline_follow_manage_result_added">%1$d new episode(s) found</string>
+    <string name="offline_follow_manage_result_up_to_date">No new episodes</string>
+    <string name="offline_follow_manage_result_failed">Check failed</string>
 </resources>

@@ -14,14 +14,21 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Runs follow checks: fetch the latest episode list on a background thread, then apply the result
  * on the main thread where {@link OfflineSeriesDownloads#startWithResult(Context, OfflineSeriesDownloads.Batch)}
  * must run.
+ *
+ * <p>Checks are shared per follow id. A dialog, a check-all sequence or the periodic job that ask
+ * for the same follow while a check is running all receive that check's outcome. Cancelling one
+ * caller detaches only that caller; the underlying fetch and commit are invalidated only when no
+ * caller remains and the main-thread commit has not started yet. An invalidated check performs no
+ * store write, queue enqueue, reminder record or notification.</p>
  */
 public final class OfflineFollowChecker {
 
@@ -46,8 +53,41 @@ public final class OfflineFollowChecker {
         void onFinished(List<Outcome> outcomes);
     }
 
+    /** Handle for one caller's shared-check subscription. Cancelling is idempotent. */
+    public static final class Handle {
+        private final OfflineFollowCheckJobs.Job job;
+        private final Slot slot;
+
+        private Handle(OfflineFollowCheckJobs.Job job, Slot slot) {
+            this.job = job;
+            this.slot = slot;
+        }
+
+        public void cancel() {
+            if (!slot.active.compareAndSet(true, false)) return;
+            boolean invalidated = JOBS.cancel(job, slot);
+            if (invalidated) {
+                Future<?> future = job.future;
+                if (future != null) future.cancel(true);
+            }
+        }
+
+        public boolean isActive() {
+            return slot.active.get() && !job.finished && !job.cancelled;
+        }
+    }
+
+    private static final class Slot {
+        final Callback callback;
+        final AtomicBoolean active = new AtomicBoolean(true);
+
+        Slot(@Nullable Callback callback) {
+            this.callback = callback;
+        }
+    }
+
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final Set<String> CHECKING = ConcurrentHashMap.newKeySet();
+    private static final OfflineFollowCheckJobs JOBS = new OfflineFollowCheckJobs();
     private static final ExecutorService FETCH = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "offline-follow-check");
         thread.setDaemon(true);
@@ -58,14 +98,42 @@ public final class OfflineFollowChecker {
     }
 
     public static boolean isChecking(@Nullable String followId) {
-        return followId != null && CHECKING.contains(followId);
+        return followId != null && !followId.trim().isEmpty()
+                && JOBS.isChecking(followId.trim());
     }
 
-    /** Starts one user-initiated check; returns false when it could not start. Callback is main thread. */
+    /** Starts or joins one shared check; returns false when it could not start. Callback is main thread. */
     public static boolean check(Context context, @Nullable String followId, @Nullable Callback callback) {
+        return checkHandle(context, followId, callback) != null;
+    }
+
+    /**
+     * Starts or joins one shared check and returns this caller's cancellable subscription.
+     * Cancelling it does not affect other callers that joined the same follow check.
+     */
+    @Nullable
+    public static Handle checkHandle(Context context, @Nullable String followId,
+                                     @Nullable Callback callback) {
         Context app = application(context);
-        if (app == null || followId == null || followId.trim().isEmpty()) return false;
-        return startCheck(app, followId.trim(), callback);
+        if (app == null || followId == null || followId.trim().isEmpty()) return null;
+        String key = followId.trim();
+        OfflineFollowStore.Follow follow;
+        try {
+            follow = new OfflineFollowStore(app).find(key);
+        } catch (RuntimeException error) {
+            reportFailure(key, "", OfflineFollowStore.Reason.NETWORK, error);
+            deliver(callback, new Outcome(key, "", Result.FAILED, 0, OfflineFollowStore.Reason.NETWORK));
+            return null;
+        }
+        if (follow == null) {
+            deliver(callback, new Outcome(key, "", Result.NOT_FOLLOWING, 0, null));
+            return null;
+        }
+        Slot slot = new Slot(callback);
+        OfflineFollowCheckJobs.Join join = JOBS.joinOrCreate(key, slot);
+        Handle handle = new Handle(join.job(), slot);
+        if (join.created()) launch(app, join.job(), follow);
+        return handle;
     }
 
     /** Checks every followed series, regardless of the global auto-check switch. */
@@ -102,7 +170,7 @@ public final class OfflineFollowChecker {
         List<String> ids = new ArrayList<>();
         try {
             for (OfflineFollowStore.Follow follow : new OfflineFollowStore(app).list()) {
-                if (OfflineFollowRules.isDue(follow, now) && !CHECKING.contains(follow.id())) {
+                if (OfflineFollowRules.isDue(follow, now)) {
                     ids.add(follow.id());
                 }
             }
@@ -116,39 +184,23 @@ public final class OfflineFollowChecker {
         runSequence(app, ids, 0, new ArrayList<>(), callback);
     }
 
-    private static boolean startCheck(Context app, String followId, @Nullable Callback callback) {
-        OfflineFollowStore store;
-        OfflineFollowStore.Follow follow;
-        try {
-            store = new OfflineFollowStore(app);
-            follow = store.find(followId);
-        } catch (RuntimeException error) {
-            reportFailure(followId, "", OfflineFollowStore.Reason.NETWORK, error);
-            deliver(callback, new Outcome(followId, "", Result.FAILED, 0, OfflineFollowStore.Reason.NETWORK));
-            return false;
-        }
-        if (follow == null) {
-            deliver(callback, new Outcome(followId, "", Result.NOT_FOLLOWING, 0, null));
-            return false;
-        }
-        if (!CHECKING.add(followId)) {
-            deliver(callback, new Outcome(followId, follow.title(), Result.ALREADY_CHECKING, 0, null));
-            return false;
-        }
+    private static void launch(Context app, OfflineFollowCheckJobs.Job job,
+                               OfflineFollowStore.Follow follow) {
         FollowSource source = OfflineWiring.followSource();
         if (source == null) {
-            CHECKING.remove(followId);
-            onFetchFinished(app, followId, null, OfflineFollowStore.Reason.SOURCE_CHANGED, null, callback);
-            return true;
+            MAIN.post(() -> onFetchFinished(app, job, null,
+                    OfflineFollowStore.Reason.SOURCE_CHANGED, null));
+            return;
         }
         FollowSource.Query query = new FollowSource.Query(follow.subscriptionFingerprint(),
                 follow.siteKey(), follow.vodId(), follow.lineKey(), follow.builtin());
         try {
-            FETCH.execute(() -> {
+            Future<?> future = FETCH.submit(() -> {
                 FollowSource.Snapshot snapshot = null;
                 OfflineFollowStore.Reason reason = null;
                 Throwable fetchError = null;
                 try {
+                    if (job.cancelled) return;
                     snapshot = source.fetch(query);
                     if (snapshot == null || snapshot.episodes().isEmpty()) {
                         reason = OfflineFollowStore.Reason.SOURCE_UNAVAILABLE;
@@ -160,16 +212,17 @@ public final class OfflineFollowChecker {
                     reason = OfflineFollowStore.Reason.NETWORK;
                     fetchError = error;
                 }
+                if (job.cancelled) return;
                 FollowSource.Snapshot result = snapshot;
                 OfflineFollowStore.Reason failure = reason;
                 Throwable error = fetchError;
-                MAIN.post(() -> onFetchFinished(app, followId, result, failure, error, callback));
+                MAIN.post(() -> onFetchFinished(app, job, result, failure, error));
             });
+            job.future = future;
+            if (job.cancelled) future.cancel(true);
         } catch (RuntimeException error) {
-            onFetchFinished(app, followId, null, OfflineFollowStore.Reason.NETWORK, error, callback);
-            return false;
+            MAIN.post(() -> onFetchFinished(app, job, null, OfflineFollowStore.Reason.NETWORK, error));
         }
-        return true;
     }
 
     private static void runSequence(Context app, List<String> ids, int index,
@@ -179,21 +232,40 @@ public final class OfflineFollowChecker {
             return;
         }
         String id = ids.get(index);
-        startCheck(app, id, outcome -> {
+        checkHandle(app, id, outcome -> {
             outcomes.add(outcome);
             runSequence(app, ids, index + 1, outcomes, callback);
         });
     }
 
-    private static void onFetchFinished(Context app, String followId, @Nullable FollowSource.Snapshot snapshot,
-                                        @Nullable OfflineFollowStore.Reason failure, @Nullable Throwable failureError,
-                                        @Nullable Callback callback) {
+    private static void onFetchFinished(Context app, OfflineFollowCheckJobs.Job job,
+                                        @Nullable FollowSource.Snapshot snapshot,
+                                        @Nullable OfflineFollowStore.Reason failure,
+                                        @Nullable Throwable failureError) {
+        List<Object> subscribers = JOBS.beginCommit(job);
+        if (subscribers == null) return;
+        Outcome outcome;
+        try {
+            outcome = commit(app, job.key, snapshot, failure, failureError);
+        } finally {
+            JOBS.finishCommit(job);
+        }
+        for (Object value : subscribers) {
+            if (!(value instanceof Slot slot) || !slot.active.get()) continue;
+            slot.active.set(false);
+            deliver(slot.callback, outcome);
+        }
+    }
+
+    private static Outcome commit(Context app, String followId,
+                                  @Nullable FollowSource.Snapshot snapshot,
+                                  @Nullable OfflineFollowStore.Reason failure,
+                                  @Nullable Throwable failureError) {
         try {
             OfflineFollowStore store = new OfflineFollowStore(app);
             OfflineFollowStore.Follow follow = store.find(followId);
             if (follow == null) {
-                deliver(callback, new Outcome(followId, "", Result.NOT_FOLLOWING, 0, null));
-                return;
+                return new Outcome(followId, "", Result.NOT_FOLLOWING, 0, null);
             }
             long now = System.currentTimeMillis();
             if (snapshot == null) {
@@ -201,8 +273,7 @@ public final class OfflineFollowChecker {
                         ? OfflineFollowStore.Reason.NETWORK : failure;
                 store.recordFailure(followId, reason, now);
                 reportFailure(followId, follow.title(), reason, failureError);
-                deliver(callback, new Outcome(followId, follow.title(), Result.FAILED, 0, reason));
-                return;
+                return new Outcome(followId, follow.title(), Result.FAILED, 0, reason);
             }
             List<OfflineFollowRules.Episode> fetched = rulesEpisodesFromSource(snapshot.episodes());
             List<OfflineFollowRules.Episode> known = rulesEpisodesFromKnown(follow.known());
@@ -210,11 +281,11 @@ public final class OfflineFollowChecker {
             if (fresh.isEmpty()) {
                 store.recordSuccess(followId, snapshot.title(), snapshot.lineLabel(), snapshot.episodes(),
                         List.of(), now);
-                deliver(callback, new Outcome(followId, follow.title(), Result.UP_TO_DATE, 0, null));
-                return;
+                return new Outcome(followId, follow.title(), Result.UP_TO_DATE, 0, null);
             }
             List<OfflineSeriesDownloads.Episode> batchEpisodes = new ArrayList<>();
             List<OfflineFollowStore.AddedEpisode> added = new ArrayList<>();
+            List<OfflineFollowReminder> discoveries = new ArrayList<>();
             Set<String> seen = new java.util.HashSet<>();
             for (OfflineFollowRules.Episode episode : fresh) {
                 if (!seen.add(episode.key())) continue;
@@ -225,19 +296,34 @@ public final class OfflineFollowChecker {
                 if (!follow.id().equals(target.getGroupId())) {
                     store.recordFailure(followId, OfflineFollowStore.Reason.SOURCE_CHANGED, now);
                     reportFailure(followId, follow.title(), OfflineFollowStore.Reason.SOURCE_CHANGED, null);
-                    deliver(callback, new Outcome(followId, follow.title(), Result.FAILED, 0,
-                            OfflineFollowStore.Reason.SOURCE_CHANGED));
-                    return;
+                    return new Outcome(followId, follow.title(), Result.FAILED, 0,
+                            OfflineFollowStore.Reason.SOURCE_CHANGED);
                 }
                 batchEpisodes.add(new OfflineSeriesDownloads.Episode(target, episode.key(), null));
                 added.add(new OfflineFollowStore.AddedEpisode(target.getId(), episode.name()));
+                OfflineFollowReminder discovered = OfflineFollowReminder.discovered(
+                        follow, target, episode.name(), now);
+                if (discovered != null && discovered.hasId()) discoveries.add(discovered);
             }
             if (batchEpisodes.isEmpty()) {
                 store.recordFailure(followId, OfflineFollowStore.Reason.SOURCE_UNAVAILABLE, now);
                 reportFailure(followId, follow.title(), OfflineFollowStore.Reason.SOURCE_UNAVAILABLE, null);
-                deliver(callback, new Outcome(followId, follow.title(), Result.FAILED, 0,
-                        OfflineFollowStore.Reason.SOURCE_UNAVAILABLE));
-                return;
+                return new Outcome(followId, follow.title(), Result.FAILED, 0,
+                        OfflineFollowStore.Reason.SOURCE_UNAVAILABLE);
+            }
+            // Discovery reminders are recorded before download preparation: finding a new episode
+            // is enough, independent of whether any download succeeds or finishes.
+            if (!discoveries.isEmpty()) {
+                try {
+                    new OfflineFollowReminderStore(app).recordDiscovered(discoveries);
+                } catch (RuntimeException ignored) {
+                    // A reminder storage failure must not block the approved auto-download rule.
+                }
+                try {
+                    FollowReminderNotifier.notifyPending(app);
+                } catch (RuntimeException ignored) {
+                    // Permission denial or vendor policy must not fail the check.
+                }
             }
             OfflineSeriesDownloads.Batch batch = new OfflineSeriesDownloads.Batch(follow.id(),
                     follow.title(), snapshot.subscriptionUrl(), follow.siteKey(), follow.lineKey(),
@@ -254,13 +340,12 @@ public final class OfflineFollowChecker {
             if (result == null || !result.accepted()) {
                 store.recordFailure(followId, OfflineFollowStore.Reason.PREPARATION_FAILED, now);
                 reportFailure(followId, follow.title(), OfflineFollowStore.Reason.PREPARATION_FAILED, prepareError);
-                deliver(callback, new Outcome(followId, follow.title(), Result.FAILED, 0,
-                        OfflineFollowStore.Reason.PREPARATION_FAILED));
-                return;
+                return new Outcome(followId, follow.title(), Result.FAILED, 0,
+                        OfflineFollowStore.Reason.PREPARATION_FAILED);
             }
             store.recordSuccess(followId, snapshot.title(), snapshot.lineLabel(), snapshot.episodes(),
                     added, now);
-            deliver(callback, new Outcome(followId, follow.title(), Result.ADDED, added.size(), null));
+            return new Outcome(followId, follow.title(), Result.ADDED, added.size(), null);
         } catch (RuntimeException error) {
             try {
                 new OfflineFollowStore(app).recordFailure(followId, OfflineFollowStore.Reason.NETWORK,
@@ -269,9 +354,7 @@ public final class OfflineFollowChecker {
                 // Best effort.
             }
             reportFailure(followId, "", OfflineFollowStore.Reason.NETWORK, error);
-            deliver(callback, new Outcome(followId, "", Result.FAILED, 0, OfflineFollowStore.Reason.NETWORK));
-        } finally {
-            CHECKING.remove(followId);
+            return new Outcome(followId, "", Result.FAILED, 0, OfflineFollowStore.Reason.NETWORK);
         }
     }
 
