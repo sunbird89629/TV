@@ -91,6 +91,24 @@ public class OfflineEpisodeActionRulesTest {
     }
 
     @Test
+    public void transferSpeedStaysVisibleForReleasedActiveEpisodeUnderGroupPause() {
+        assertTrue(OfflineEpisodeActionRules.showsTransferSpeed(
+                State.DOWNLOADING, false, false));
+        assertTrue(OfflineEpisodeActionRules.showsTransferSpeed(
+                State.DOWNLOADING, true, true));
+        assertFalse(OfflineEpisodeActionRules.showsTransferSpeed(
+                State.DOWNLOADING, true, false));
+        assertFalse(OfflineEpisodeActionRules.showsTransferSpeed(
+                State.PAUSED, false, false));
+        assertFalse(OfflineEpisodeActionRules.showsTransferSpeed(
+                State.QUEUED, true, true));
+        assertFalse(OfflineEpisodeActionRules.showsTransferSpeed(
+                State.COMPLETED, false, false));
+        assertFalse(OfflineEpisodeActionRules.showsTransferSpeed(
+                State.NONE, true, true));
+    }
+
+    @Test
     public void failedAndMissingRowsKeepRetryAndRestoreRules() {
         assertEquals(Action.RETRY, OfflineEpisodeActionRules.primary(
                 State.FAILED, EpisodeState.FAILED, false, false));

@@ -485,9 +485,9 @@ public final class OfflineDownloads {
     }
 
     /**
-     * Clears the pause reason and makes sure the download service is running. Under a whole-group
-     * pause this releases only this exact episode: the group stays paused for every sibling and
-     * the exception is durable across a process restart.
+     * Clears the pause reason and makes sure the download service is running. A whole-group pause
+     * remains a guard for legacy direct callers; {@link #resumePaused(String)} is the sole
+     * per-episode override under a group pause.
      */
     public void resume(String id) {
         if (!isMainThread()) {
@@ -495,11 +495,8 @@ public final class OfflineDownloads {
             return;
         }
         if (id == null) return;
-        boolean groupPaused = groupPaused(id);
-        pendingStore.setEpisodePauseState(id, false, groupPaused);
-        manager.setStopReason(id, Download.STOP_REASON_NONE);
-        manager.resumeDownloads();
-        startService();
+        if (!OfflinePauseRules.allowsDirectResume(groupPaused(id))) return;
+        resumeRecord(id, false);
     }
 
     /**
@@ -554,8 +551,15 @@ public final class OfflineDownloads {
         if (id == null || !isPausedDownload(id)) return false;
         Download existing = find(id);
         if (existing == null || existing.request == null) return false;
-        resume(id);
+        resumeRecord(id, groupPaused(id));
         return true;
+    }
+
+    private void resumeRecord(String id, boolean releasedFromGroupPause) {
+        pendingStore.setEpisodePauseState(id, false, releasedFromGroupPause);
+        manager.setStopReason(id, Download.STOP_REASON_NONE);
+        manager.resumeDownloads();
+        startService();
     }
 
     /**
@@ -576,7 +580,7 @@ public final class OfflineDownloads {
         boolean wasReleased = pendingStore.isReleasedFromGroupPause(id);
         boolean releaseFromGroup = groupPaused(id);
         pendingStore.putRestart(request, releaseFromGroup);
-        Pending next = new Pending(request, null);
+        Pending next = new Pending(request, null, null, true);
         Pending previous = pending.put(id, next);
         notifyPending(previous, null);
         try {
@@ -768,6 +772,9 @@ public final class OfflineDownloads {
                 // latest desired request; it is added after the current operation is settled.
                 // A series request keeps its guard and its journal write for that handoff.
                 Pending next = series ? new Pending(request, callback, stop) : new Pending(request, callback);
+                if (previous != null && sameSource(previous.request, request)) {
+                    next.awaitingSweep = previous.awaitingSweep;
+                }
                 pending.put(request.id, next);
                 notifyPending(previous, null);
                 if (!next.deferJournal()) pendingStore.put(request);
@@ -776,8 +783,11 @@ public final class OfflineDownloads {
                 } else {
                     Download observed = find(request.id);
                     if (observed != null) {
+                        next.awaitingSweep = true;
                         clearing.add(request.id);
                         manager.removeDownload(request.id);
+                    } else if (previous != null && previous.awaitingSweep) {
+                        next.awaitingSweep = true;
                     }
                 }
                 return;
@@ -803,7 +813,7 @@ public final class OfflineDownloads {
      * series request must never be restorable from the journal.</p>
      */
     private void addNew(DownloadRequest request, Consumer<Exception> callback, @Nullable BooleanSupplier cancelled) {
-        Pending next = new Pending(request, callback, cancelled);
+        Pending next = new Pending(request, callback, cancelled, true);
         Pending previous = pending.put(request.id, next);
         notifyPending(previous, null);
         if (!next.deferJournal()) pendingStore.put(request);
@@ -845,7 +855,7 @@ public final class OfflineDownloads {
      * guarded main-thread handoff that follows the removal.</p>
      */
     private void replace(DownloadRequest request, @Nullable Consumer<Exception> callback, @Nullable BooleanSupplier cancelled) {
-        Pending next = new Pending(request, callback, cancelled);
+        Pending next = new Pending(request, callback, cancelled, true);
         Pending previous = pending.put(request.id, next);
         notifyPending(previous, null);
         if (!next.deferJournal()) pendingStore.put(request);
@@ -906,6 +916,7 @@ public final class OfflineDownloads {
             // superseded the one that triggered this removal.
             if (current.deferJournal()) pendingStore.put(current.request);
             addDownload(current.request);
+            current.awaitingSweep = false;
             pendingStore.clearRestart(current.request.id);
             current.cancelled = null;
             notifyPending(current, null);
@@ -923,7 +934,8 @@ public final class OfflineDownloads {
         String id = download.request.id;
         Pending desired = pending.get(id);
         int state = download.state;
-        if (desired != null && state != Download.STATE_REMOVING && state != Download.STATE_RESTARTING
+        if (desired != null && !desired.awaitingSweep
+                && state != Download.STATE_REMOVING && state != Download.STATE_RESTARTING
                 && !sameSource(desired.request, download.request)) {
             // An older add is still present while a newer source is desired. Remove it; the
             // removal listener sweeps the prefix and adds the latest request afterwards.
@@ -987,14 +999,17 @@ public final class OfflineDownloads {
 
     private void clearPending(Download download) {
         if (download == null) return;
-        int state = download.state;
-        if (state == Download.STATE_REMOVING || state == Download.STATE_RESTARTING) return;
         Pending waiting = pending.get(download.request.id);
-        if (waiting != null && sameSource(waiting.request, download.request)) {
-            pending.remove(download.request.id);
-            clearing.remove(download.request.id);
-            pendingStore.remove(download.request.id);
+        if (waiting == null) return;
+        int state = download.state;
+        if (!OfflineDownloadRecoveryRules.shouldClearPending(waiting.awaitingSweep,
+                sameSource(waiting.request, download.request),
+                state == Download.STATE_REMOVING || state == Download.STATE_RESTARTING)) {
+            return;
         }
+        pending.remove(download.request.id);
+        clearing.remove(download.request.id);
+        pendingStore.remove(download.request.id);
     }
 
     private void restoreStopReasons() {
@@ -1004,10 +1019,14 @@ public final class OfflineDownloads {
             while (cursor.moveToNext()) {
                 Download record = cursor.getDownload();
                 String id = record.request.id;
-                if (removedDownload(id)) {
+                OfflineDownloadRecoveryRules.StopReasonAction action =
+                        OfflineDownloadRecoveryRules.stopReasonAction(removedDownload(id),
+                                pendingStore.isRestart(id),
+                                record.state == Download.STATE_COMPLETED);
+                if (action == OfflineDownloadRecoveryRules.StopReasonAction.REMOVE) {
                     manager.removeDownload(id);
                     restoredPending = true;
-                } else if (record.state != Download.STATE_COMPLETED) {
+                } else if (action == OfflineDownloadRecoveryRules.StopReasonAction.RECONCILE) {
                     int reason = stopReason(id, record);
                     if (reason != record.stopReason) {
                         manager.setStopReason(id, reason);
@@ -1034,7 +1053,7 @@ public final class OfflineDownloads {
                 boolean restart = pendingStore.isRestart(request.id);
                 if (restart) pendingStore.setSinglePaused(request.id, false);
                 if (existing == null) {
-                    Pending restored = new Pending(request, null);
+                    Pending restored = new Pending(request, null, null, true);
                     pending.put(request.id, restored);
                     clearing.add(request.id);
                     sweeper.execute(() -> {
@@ -1048,7 +1067,7 @@ public final class OfflineDownloads {
                 } else if (restart) {
                     // An interrupted restart must discard the old partial cache even though the
                     // request has the same identity, so use the remove/sweep/re-add path.
-                    pending.put(request.id, new Pending(request, null));
+                    pending.put(request.id, new Pending(request, null, null, true));
                     manager.removeDownload(request.id);
                     restoredPending = true;
                 } else if (sameSource(existing.request, request)
@@ -1066,7 +1085,7 @@ public final class OfflineDownloads {
                 } else {
                     // Finish the interrupted refresh in the same order as a live refresh: remove
                     // the old entry and its prefix first, then add the replacement.
-                    pending.put(request.id, new Pending(request, null));
+                    pending.put(request.id, new Pending(request, null, null, true));
                     manager.removeDownload(request.id);
                     restoredPending = true;
                 }
@@ -1234,16 +1253,28 @@ public final class OfflineDownloads {
          * the manager accepts the request, the pending entry uses the normal recovery path.
          */
         @Nullable BooleanSupplier cancelled;
+        /**
+         * True while this request waits for an old record to be removed and its cache prefix
+         * swept before finishReplace hands the request to media3. Stale same-source callbacks
+         * must not clear this pending entry or its journal during that window.
+         */
+        boolean awaitingSweep;
         boolean done;
 
         private Pending(DownloadRequest request, @Nullable Consumer<Exception> callback) {
-            this(request, callback, null);
+            this(request, callback, null, false);
         }
 
         private Pending(DownloadRequest request, @Nullable Consumer<Exception> callback, @Nullable BooleanSupplier cancelled) {
+            this(request, callback, cancelled, false);
+        }
+
+        private Pending(DownloadRequest request, @Nullable Consumer<Exception> callback,
+                        @Nullable BooleanSupplier cancelled, boolean awaitingSweep) {
             this.request = request;
             this.callback = callback;
             this.cancelled = cancelled;
+            this.awaitingSweep = awaitingSweep;
         }
 
         /**

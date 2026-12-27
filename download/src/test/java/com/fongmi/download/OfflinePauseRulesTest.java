@@ -28,6 +28,12 @@ public class OfflinePauseRulesTest {
     }
 
     @Test
+    public void legacyDirectResumeCannotBypassWholeGroupPause() {
+        assertTrue(OfflinePauseRules.allowsDirectResume(false));
+        assertFalse(OfflinePauseRules.allowsDirectResume(true));
+    }
+
+    @Test
     public void releasedGroupEpisodeStartsWhileSiblingsKeepSeriesStopReason() {
         assertEquals(NONE, OfflinePauseRules.stopReason(
                 false, true, true, SINGLE, SERIES, NONE));

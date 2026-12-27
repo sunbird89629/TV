@@ -74,4 +74,13 @@ public final class OfflineEpisodeActionRules {
     public static boolean allowsPausedActions(boolean paused, boolean groupPaused, boolean removed, boolean busy) {
         return paused && !removed && !busy;
     }
+
+    /**
+     * Per-episode transfer speed stays visible for an active download unless a whole-group pause
+     * covers it. An individually released episode keeps its speed visible while its siblings keep
+     * the whole-group stop reason.
+     */
+    public static boolean showsTransferSpeed(State record, boolean groupPaused, boolean releasedFromGroupPause) {
+        return record == State.DOWNLOADING && (!groupPaused || releasedFromGroupPause);
+    }
 }

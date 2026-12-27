@@ -20,6 +20,11 @@ final class OfflinePauseRules {
         return !groupPaused || releasedFromGroupPause;
     }
 
+    /** Legacy direct resume cannot bypass a whole-group pause; resumePaused owns that exception. */
+    static boolean allowsDirectResume(boolean groupPaused) {
+        return !groupPaused;
+    }
+
     /**
      * Individual pause wins over the group reason so a group resume cannot release it. A selected
      * episode explicitly released from a whole-group pause receives no stop reason while its

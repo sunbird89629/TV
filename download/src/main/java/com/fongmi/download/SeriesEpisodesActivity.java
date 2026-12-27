@@ -830,7 +830,8 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
                                   @Nullable Download record, boolean groupPaused) {
         TextView speed = row.findViewById(R.id.episode_speed);
         if (speed == null) return;
-        if (record == null || record.state != Download.STATE_DOWNLOADING || groupPaused) {
+        boolean released = downloads != null && downloads.isReleasedFromGroupPause(episode.id());
+        if (!OfflineEpisodeActionRules.showsTransferSpeed(mediaState(record), groupPaused, released)) {
             speed.setVisibility(View.GONE);
             speed.setText("");
             return;
