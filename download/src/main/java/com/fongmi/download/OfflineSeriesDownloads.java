@@ -13,6 +13,7 @@ import com.fongmi.diagnostics.Diagnostics;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -336,6 +337,10 @@ public final class OfflineSeriesDownloads {
         invalidateAttempt(key);
         List<String> ids = known ? groupIds(store, key) : legacyIds(key, episodeIds);
         if (known) {
+            // A new whole-group pause covers every episode, so clear any single-episode release
+            // before the durable group flag is written. A crash after this point still leaves
+            // the group paused for all siblings instead of letting one episode slip through.
+            clearGroupReleases(context, ids);
             store.setPaused(key, true);
             Attempt active = ACTIVE_BATCHES.get(key);
             if (active != null) PAUSED_BATCHES.put(key, active);
@@ -373,6 +378,9 @@ public final class OfflineSeriesDownloads {
             return;
         }
         List<String> ids = groupIds(store, key);
+        // Whole-group resume clears every single-episode exception after the durable group flag
+        // is off; the group's own pause decision, not a stale exception, now governs the group.
+        downloads.clearReleasedFromGroupPause(ids);
         List<String> pending = new ArrayList<>();
         for (String id : ids) {
             if (groupPaused) downloads.resumeSeries(id);
@@ -395,70 +403,95 @@ public final class OfflineSeriesDownloads {
     }
 
     /**
-     * Pauses one exact episode without marking the whole group paused. If the group is already
-     * whole-paused, the group flag/reason is kept so a later group resume cannot release it.
+     * Pauses one exact episode without marking the whole group paused. Under a whole-group pause
+     * this only acts on an episode that was individually released; already group-paused siblings
+     * remain covered by the group flag. The group flag/reason is always kept so a later group
+     * resume cannot release an individually paused episode.
      */
     public static void pauseEpisode(Context context, String groupId, String episodeId) {
         if (!isMain()) {
             MAIN.post(() -> pauseEpisode(context, groupId, episodeId));
             return;
         }
+        String key = normalize(groupId);
         String id = normalize(episodeId);
         if (id.isEmpty()) return;
         OfflineSeriesStore store = store(context);
-        if (store != null && store.isPaused(normalize(groupId))) return;
+        if (store != null && store.isRemoved(key, id)) return;
         OfflineDownloads downloads = downloads(context);
         if (downloads == null) return;
+        boolean groupPaused = store != null && store.isPaused(key);
+        if (groupPaused && !downloads.isReleasedFromGroupPause(id)) return;
         downloads.cancelSeriesPrepare(id);
         downloads.pause(id);
     }
 
     /**
-     * Resumes one exact individually paused episode while preserving its progress. A whole-group
-     * pause is a guard: an episode action cannot bypass it or clear the group pause. Other
-     * paused episodes stay paused; the caller should use {@link #resume(Context, String, List)}
-     * for the whole group.
+     * Resumes one exact paused episode while preserving its progress. A stopped record is resumed
+     * as-is even under a whole-group pause; a stored pending episode under a whole-group pause is
+     * resolved and queued alone. The selected episode gets a durable single-episode release, the
+     * whole-group pause flag stays set, and sibling paused or unfinished episodes are untouched.
      */
-    public static void resumeEpisode(Context context, String groupId, String episodeId) {
+    public static boolean resumeEpisode(Context context, String groupId, String episodeId) {
         if (!isMain()) {
             MAIN.post(() -> resumeEpisode(context, groupId, episodeId));
-            return;
+            return true;
         }
         String key = normalize(groupId);
         String id = normalize(episodeId);
-        if (id.isEmpty()) return;
+        if (id.isEmpty()) return false;
         OfflineSeriesStore store = store(context);
-        if (store != null) {
-            if (store.isPaused(key) || store.isRemoved(key, id)) return;
-        }
+        if (store != null && store.isRemoved(key, id)) return false;
         OfflineDownloads downloads = downloads(context);
-        if (downloads == null) return;
-        if (downloads.isRemoved(id) || !downloads.isPausedDownload(id)) return;
-        downloads.resume(id);
+        if (downloads == null || downloads.isRemoved(id)) return false;
+        Download record = downloads.download(id);
+        if (record != null) {
+            if (record.state != Download.STATE_STOPPED) return false;
+            return downloads.resumePaused(id);
+        }
+        if (downloads.isEpisodeBusy(id) || store == null) return false;
+        if (!store.isPaused(key)) return false;
+        if (episodeState(store, key, id) != OfflineSeriesStore.State.PENDING) return false;
+        Batch batch = storedBatch(store, key, List.of(id));
+        if (batch == null) return false;
+        downloads.releaseFromGroupPause(id);
+        submit(context, key, attempt(key, batch));
+        return true;
     }
 
     /**
-     * Restarts one exact individually paused episode from 0%. Only that episode's incomplete
-     * cache and Media3 record are cleared, then the same request identity is queued again; other
-     * episodes and their individual or group pause state are untouched. A whole-group pause is a
-     * guard and is never reset by a single-episode action.
+     * Restarts one exact paused episode from 0% while keeping its siblings paused. A stopped
+     * record journals its restart and group-pause release atomically, then clears only its
+     * incomplete cache and Media3 record before queuing the same identity again. A stored pending
+     * episode under a whole-group pause is released and prepared alone; first add sweeps any
+     * orphaned cache prefix for this exact id. The whole-group pause flag is never cleared.
      */
-    public static void restartEpisode(Context context, String groupId, String episodeId) {
+    public static boolean restartEpisode(Context context, String groupId, String episodeId) {
         if (!isMain()) {
             MAIN.post(() -> restartEpisode(context, groupId, episodeId));
-            return;
+            return true;
         }
         String key = normalize(groupId);
         String id = normalize(episodeId);
-        if (id.isEmpty()) return;
+        if (id.isEmpty()) return false;
         OfflineSeriesStore store = store(context);
-        if (store != null) {
-            if (store.isPaused(key) || store.isRemoved(key, id)) return;
-        }
+        if (store != null && store.isRemoved(key, id)) return false;
         OfflineDownloads downloads = downloads(context);
-        if (downloads == null) return;
-        if (downloads.isRemoved(id) || !downloads.isPausedDownload(id)) return;
-        downloads.restartPaused(id);
+        if (downloads == null || downloads.isRemoved(id)) return false;
+        Download record = downloads.download(id);
+        if (record != null) {
+            if (record.state != Download.STATE_STOPPED) return false;
+            return downloads.restartPaused(id);
+        }
+        if (downloads.isEpisodeBusy(id) || store == null) return false;
+        if (!store.isPaused(key)) return false;
+        if (episodeState(store, key, id) != OfflineSeriesStore.State.PENDING) return false;
+        Batch batch = storedBatch(store, key, List.of(id));
+        if (batch == null) return false;
+        downloads.discardPendingJournal(id);
+        downloads.releaseFromGroupPause(id);
+        submit(context, key, attempt(key, batch));
+        return true;
     }
 
     /**
@@ -583,11 +616,7 @@ public final class OfflineSeriesDownloads {
                         PREPARING.remove(key);
                         Attempt next = RERUN.remove(key);
                         if (next != null) {
-                            if (isPaused(store(target), key)) {
-                                PAUSED_BATCHES.merge(key, next, OfflineSeriesDownloads::mergeAttempts);
-                            } else {
-                                submit(target, key, next);
-                            }
+                            scheduleRerun(target, key, next);
                         }
                     });
                 }
@@ -606,6 +635,40 @@ public final class OfflineSeriesDownloads {
             }
             return false;
         }
+    }
+
+    /**
+     * Runs a merged follow-up request after the current worker. Under a whole-group pause only
+     * episodes with a durable single-episode release may run; the rest stay in the paused queue
+     * for a later whole-group resume instead of being stranded or silently enabled.
+     */
+    private static void scheduleRerun(Context context, String key, Attempt next) {
+        OfflineSeriesStore store = store(context);
+        if (!isPaused(store, key)) {
+            submit(context, key, next);
+            return;
+        }
+        OfflinePendingStore pending = pendingStore(context);
+        List<Episode> runnable = new ArrayList<>();
+        List<Episode> held = new ArrayList<>();
+        for (Episode episode : next.batch().episodes()) {
+            String id = episode.target().getId();
+            if (pending != null && pending.isReleasedFromGroupPause(id)) runnable.add(episode);
+            else held.add(episode);
+        }
+        if (!runnable.isEmpty()) {
+            submit(context, key, attempt(key, filterBatch(next.batch(), runnable)));
+        }
+        if (!held.isEmpty()) {
+            PAUSED_BATCHES.merge(key, attempt(key, filterBatch(next.batch(), held)),
+                    OfflineSeriesDownloads::mergeAttempts);
+        }
+    }
+
+    private static Batch filterBatch(Batch source, List<Episode> episodes) {
+        return new Batch(source.id(), source.title(), source.subscriptionUrl(), source.siteKey(),
+                source.lineKey(), source.lineLabel(), source.qualityLabel(), source.qualityPosition(),
+                source.builtin(), source.useParse(), episodes, source.sourceBinding());
     }
 
     @Nullable
@@ -681,10 +744,10 @@ public final class OfflineSeriesDownloads {
 
         if (invalidated(groupId, attempt.epoch())) return;
         if (downloads == null) {
-            if (isPaused(store, groupId)) return;
             for (Episode episode : batch.episodes()) {
-                if (isPaused(store, groupId) || invalidated(groupId, attempt.epoch())) break;
                 String id = episode.target().getId();
+                if (groupPausedFor(context, store, groupId, id)
+                        || invalidated(groupId, attempt.epoch())) break;
                 if (isRemoved(store, groupId, id)) continue;
                 update(store, groupId, id, OfflineSeriesStore.State.FAILED,
                         OfflineSeriesStore.Reason.PREPARATION_FAILED);
@@ -693,8 +756,9 @@ public final class OfflineSeriesDownloads {
         }
 
         for (Episode episode : batch.episodes()) {
-            if (isPaused(store, groupId) || invalidated(groupId, attempt.epoch())) break;
             String id = episode.target().getId();
+            if (groupPausedFor(context, store, groupId, id)
+                    || invalidated(groupId, attempt.epoch())) break;
             try {
                 if (isRemoved(store, groupId, id) || downloads.isRemoved(id)) continue;
                 if (removed(removals, id)) {
@@ -722,7 +786,8 @@ public final class OfflineSeriesDownloads {
                         continue;
                     }
                 }
-                if (isPaused(store, groupId) || invalidated(groupId, attempt.epoch())) break;
+                if (groupPausedFor(context, store, groupId, id)
+                        || invalidated(groupId, attempt.epoch())) break;
                 if (!onMain(() -> OfflineWiring.matchesSource(batch))) {
                     recordResolutionIssue(store, groupId, id, OfflineSeriesStore.Reason.SOURCE_CHANGED);
                     continue;
@@ -739,7 +804,7 @@ public final class OfflineSeriesDownloads {
                         if (!removed(removals, id)) update(store, groupId, id, OfflineSeriesStore.State.PENDING);
                         break;
                     }
-                    if (isPaused(store, groupId)) break;
+                    if (groupPausedFor(context, store, groupId, id)) break;
                     update(store, groupId, id, removed(removals, id)
                             ? OfflineSeriesStore.State.PENDING
                             : OfflineSeriesStore.State.FAILED,
@@ -750,7 +815,8 @@ public final class OfflineSeriesDownloads {
                     update(store, groupId, id, OfflineSeriesStore.State.PENDING);
                     continue;
                 }
-                if (isPaused(store, groupId) || invalidated(groupId, attempt.epoch())) {
+                if (groupPausedFor(context, store, groupId, id)
+                        || invalidated(groupId, attempt.epoch())) {
                     update(store, groupId, id, OfflineSeriesStore.State.PENDING);
                     break;
                 }
@@ -768,12 +834,14 @@ public final class OfflineSeriesDownloads {
                     continue;
                 }
 
-                Exception error = enqueue(downloads, store, attempt, id, episode, plan, removalEpoch(removals, id));
+                Exception error = enqueue(context, downloads, store, attempt, id, episode, plan,
+                        removalEpoch(removals, id));
                 if (removed(removals, id)) {
                     update(store, groupId, id, OfflineSeriesStore.State.PENDING);
                     continue;
                 }
-                if (isPaused(store, groupId) || invalidated(groupId, attempt.epoch())) {
+                if (groupPausedFor(context, store, groupId, id)
+                        || invalidated(groupId, attempt.epoch())) {
                     update(store, groupId, id, OfflineSeriesStore.State.PENDING);
                     break;
                 }
@@ -798,7 +866,7 @@ public final class OfflineSeriesDownloads {
                     if (!removed(removals, id)) update(store, groupId, id, OfflineSeriesStore.State.PENDING);
                     break;
                 }
-                if (isPaused(store, groupId)) break;
+                if (groupPausedFor(context, store, groupId, id)) break;
                 update(store, groupId, id, removed(removals, id)
                         ? OfflineSeriesStore.State.PENDING
                         : OfflineSeriesStore.State.FAILED,
@@ -969,6 +1037,30 @@ public final class OfflineSeriesDownloads {
         }
     }
 
+    /** True when the group pause still covers this exact episode (it has no durable release). */
+    private static boolean groupPausedFor(@Nullable Context context, @Nullable OfflineSeriesStore store,
+                                          String groupId, String episodeId) {
+        if (!isPaused(store, groupId)) return false;
+        OfflinePendingStore pending = pendingStore(context);
+        return pending == null || !pending.isReleasedFromGroupPause(episodeId);
+    }
+
+    private static void clearGroupReleases(@Nullable Context context, Collection<String> ids) {
+        OfflinePendingStore pending = pendingStore(context);
+        if (pending != null) pending.clearReleasedFromGroupPause(ids);
+    }
+
+    @Nullable
+    private static OfflinePendingStore pendingStore(@Nullable Context context) {
+        Context app = application(context);
+        if (app == null) return null;
+        try {
+            return new OfflinePendingStore(app);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
     private static Attempt attempt(String key, Batch batch) {
         return new Attempt(batch, epoch(key));
     }
@@ -995,9 +1087,10 @@ public final class OfflineSeriesDownloads {
         }
     }
 
-    private static boolean attemptStopped(@Nullable OfflineSeriesStore store, Attempt attempt) {
+    private static boolean attemptStopped(@Nullable Context context, @Nullable OfflineSeriesStore store,
+                                          Attempt attempt, String episodeId) {
         try {
-            if (isPaused(store, attempt.batch().id())) return true;
+            if (groupPausedFor(context, store, attempt.batch().id(), episodeId)) return true;
             if (invalidated(attempt.batch().id(), attempt.epoch())) return true;
             return !OfflineWiring.matchesSource(attempt.batch());
         } catch (RuntimeException ignored) {
@@ -1177,18 +1270,20 @@ public final class OfflineSeriesDownloads {
         }
     }
 
-    private static Exception enqueue(OfflineDownloads downloads, @Nullable OfflineSeriesStore store, Attempt attempt,
+    private static Exception enqueue(Context context, OfflineDownloads downloads,
+                                     @Nullable OfflineSeriesStore store, Attempt attempt,
                                      String id, Episode episode, DownloadPlan plan, long removalEpoch) throws Exception {
         Batch batch = attempt.batch();
         if (OfflineDownloads.removalChanged(id, removalEpoch)) return null;
-        if (isPaused(store, batch.id()) || invalidated(batch.id(), attempt.epoch())) return null;
+        if (groupPausedFor(context, store, batch.id(), id)
+                || invalidated(batch.id(), attempt.epoch())) return null;
         CountDownLatch settled = new CountDownLatch(1);
         AtomicReference<Exception> error = new AtomicReference<>();
         ConsumerCallback callback = new ConsumerCallback(settled, error);
         AtomicBoolean abandoned = new AtomicBoolean();
         // Keep the same invalidation checks through the final Media3 handoff, including a deferred add.
         BooleanSupplier stopped = () -> abandoned.get() || OfflineDownloads.removalChanged(id, removalEpoch)
-                || attemptStopped(store, attempt);
+                || attemptStopped(context, store, attempt, id);
         try {
             boolean started = onMain(() -> {
                 if (stopped.getAsBoolean()) return false;

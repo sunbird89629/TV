@@ -31,6 +31,13 @@ final class OfflinePendingStore {
     private static final String REMOVED = "removed:";
     private static final String PAUSED = "paused:";
     private static final String RESTART = "restart:";
+    /**
+     * Durable exception for one episode that the user individually resumed or restarted while
+     * its whole group was paused. It is consulted when reconciling Media3 stop reasons, so the
+     * selected episode stays active across a process restart while every sibling keeps the
+     * whole-group stop reason. Whole-group pause and resume clear it.
+     */
+    private static final String RELEASED = "released:";
 
     private final SharedPreferences preferences;
 
@@ -50,11 +57,20 @@ final class OfflinePendingStore {
      * old record and sweep its cache prefix even though the replacement request has the same
      * source and id, so a crash before removal cannot continue the partial progress.
      */
-    void putRestart(DownloadRequest request) {
+    void putRestart(DownloadRequest request, boolean releasedFromGroupPause) {
+        if (request == null) return;
         String value = encode(request);
-        if (value == null) return;
-        preferences.edit().putString(key(request.id), value)
-                .putBoolean(restartKey(request.id), true).commit();
+        // One synchronous commit ties the restart journal to the selected episode's pause
+        // decision. A process stop before removal still restarts only this id, and a process
+        // stop before the add still keeps the same single-episode group-pause exception.
+        SharedPreferences.Editor changes = preferences.edit()
+                .putBoolean(pausedKey(request.id), false)
+                .putBoolean(releasedKey(request.id), releasedFromGroupPause);
+        if (value != null) {
+            changes.putString(key(request.id), value)
+                    .putBoolean(restartKey(request.id), true);
+        }
+        changes.commit();
     }
 
     @Nullable
@@ -92,7 +108,7 @@ final class OfflinePendingStore {
             if (id == null || !seen.add(id)) continue;
             if (changes == null) changes = preferences.edit();
             changes.putBoolean(removedKey(id), true).remove(key(id)).remove(pausedKey(id))
-                    .remove(restartKey(id));
+                    .remove(restartKey(id)).remove(releasedKey(id));
         }
         if (changes != null) changes.commit();
     }
@@ -125,8 +141,49 @@ final class OfflinePendingStore {
         }
     }
 
+    /**
+     * Persists the individual pause state and whole-group pause exception in one commit. Resume
+     * and pause write both flags before asking Media3 to change its stop reason, so restart
+     * reconciliation observes one consistent decision.
+     */
+    void setEpisodePauseState(String id, boolean singlePaused, boolean releasedFromGroupPause) {
+        String paused = pausedKey(id);
+        String released = releasedKey(id);
+        boolean hasPaused = preferences.contains(paused);
+        boolean currentPaused = preferences.getBoolean(paused, false);
+        boolean currentReleased = preferences.getBoolean(released, false);
+        if (hasPaused && currentPaused == singlePaused && currentReleased == releasedFromGroupPause) return;
+        preferences.edit().putBoolean(paused, singlePaused)
+                .putBoolean(released, releasedFromGroupPause).commit();
+    }
+
     boolean isSinglePaused(String id, boolean indexPaused) {
         return preferences.getBoolean(pausedKey(id), indexPaused);
+    }
+
+    boolean isReleasedFromGroupPause(@Nullable String id) {
+        return id != null && preferences.getBoolean(releasedKey(id), false);
+    }
+
+    void setReleasedFromGroupPause(@Nullable String id, boolean releasedFromGroupPause) {
+        if (id == null) return;
+        String key = releasedKey(id);
+        if (preferences.getBoolean(key, false) == releasedFromGroupPause) return;
+        if (releasedFromGroupPause) preferences.edit().putBoolean(key, true).commit();
+        else preferences.edit().remove(key).commit();
+    }
+
+    /** Clears every selected-episode exception with one commit when a whole group resumes. */
+    void clearReleasedFromGroupPause(@Nullable Collection<String> ids) {
+        if (ids == null || ids.isEmpty()) return;
+        SharedPreferences.Editor changes = null;
+        Set<String> seen = new HashSet<>();
+        for (String id : ids) {
+            if (id == null || !seen.add(id) || !isReleasedFromGroupPause(id)) continue;
+            if (changes == null) changes = preferences.edit();
+            changes.remove(releasedKey(id));
+        }
+        if (changes != null) changes.commit();
     }
 
     boolean isRestart(@Nullable String id) {
@@ -178,5 +235,9 @@ final class OfflinePendingStore {
 
     private static String restartKey(String id) {
         return RESTART + OfflineKeys.idToken(id);
+    }
+
+    private static String releasedKey(String id) {
+        return RELEASED + OfflineKeys.idToken(id);
     }
 }

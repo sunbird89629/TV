@@ -435,6 +435,7 @@ public final class OfflineDownloads {
             return;
         }
         if (id == null) return;
+        pendingStore.setReleasedFromGroupPause(id, false);
         Download existing = find(id);
         if (existing != null && existing.state == Download.STATE_COMPLETED) return;
         if (!singlePaused(id, existing)) manager.setStopReason(id, STOP_REASON_SERIES_PAUSED);
@@ -444,6 +445,7 @@ public final class OfflineDownloads {
     void resumeSeries(@Nullable String id) {
         checkMainThread();
         if (id == null) return;
+        pendingStore.setReleasedFromGroupPause(id, false);
         Download existing = find(id);
         if (existing != null && existing.state == Download.STATE_COMPLETED) return;
         if (singlePaused(id, existing)) return;
@@ -466,35 +468,43 @@ public final class OfflineDownloads {
         return id == null ? null : find(id);
     }
 
-    /** Pauses one download without affecting other tasks. */
+    /**
+     * Pauses one download without affecting other tasks. Under a whole-group pause only an
+     * episode explicitly released for individual action can be paused again.
+     */
     public void pause(String id) {
         if (!isMainThread()) {
             MAIN.post(() -> pause(id));
             return;
         }
         if (id == null) return;
-        if (groupPaused(id)) return;
-        pendingStore.setSinglePaused(id, true);
+        boolean groupPaused = groupPaused(id);
+        if (!OfflinePauseRules.allowsSinglePause(groupPaused, pendingStore.isReleasedFromGroupPause(id))) return;
+        pendingStore.setEpisodePauseState(id, true, false);
         manager.setStopReason(id, STOP_REASON_PAUSED);
     }
 
-    /** Clears the pause reason and makes sure the download service is running. */
+    /**
+     * Clears the pause reason and makes sure the download service is running. Under a whole-group
+     * pause this releases only this exact episode: the group stays paused for every sibling and
+     * the exception is durable across a process restart.
+     */
     public void resume(String id) {
         if (!isMainThread()) {
             MAIN.post(() -> resume(id));
             return;
         }
         if (id == null) return;
-        if (groupPaused(id)) return;
-        pendingStore.setSinglePaused(id, false);
+        boolean groupPaused = groupPaused(id);
+        pendingStore.setEpisodePauseState(id, false, groupPaused);
         manager.setStopReason(id, Download.STOP_REASON_NONE);
         manager.resumeDownloads();
         startService();
     }
 
     /**
-     * True only for one individually paused, non-removed record with no add/remove/prepare in
-     * flight and no whole-group pause covering it.
+     * True for one paused, non-removed record with no add/remove/prepare in flight. A whole-group
+     * pause does not exclude the row because each paused episode exposes its own actions.
      */
     boolean isPausedDownload(@Nullable String id) {
         checkMainThread();
@@ -502,18 +512,58 @@ public final class OfflineDownloads {
         Download existing = find(id);
         boolean paused = existing != null && existing.request != null
                 && existing.state == Download.STATE_STOPPED;
-        boolean busy = Token.pending(id) || BatchToken.pending(id) || pending.containsKey(id)
-                || clearing.contains(id);
+        boolean busy = isEpisodeBusy(id);
         return OfflineEpisodeActionRules.allowsPausedActions(
                 paused, groupPaused(id), removedDownload(id), busy);
     }
 
+    /** True while an add/remove/prepare owns this exact id. Main thread only. */
+    boolean isEpisodeBusy(@Nullable String id) {
+        checkMainThread();
+        return id != null && (Token.pending(id) || BatchToken.pending(id) || pending.containsKey(id)
+                || clearing.contains(id));
+    }
+
+    boolean isReleasedFromGroupPause(@Nullable String id) {
+        checkMainThread();
+        return pendingStore.isReleasedFromGroupPause(id);
+    }
+
+    /** Persists an individual resume/restart exception before a worker or Media3 sees it. */
+    boolean releaseFromGroupPause(@Nullable String id) {
+        checkMainThread();
+        if (id == null) return false;
+        pendingStore.setEpisodePauseState(id, false, true);
+        return true;
+    }
+
+    void clearReleasedFromGroupPause(@Nullable Collection<String> ids) {
+        checkMainThread();
+        pendingStore.clearReleasedFromGroupPause(ids);
+    }
+
+    /** Clears a stale request journal before an explicit pending-episode restart. */
+    void discardPendingJournal(@Nullable String id) {
+        checkMainThread();
+        if (id != null) pendingStore.remove(id);
+    }
+
+    /** Validates one paused record and resumes it, preserving its cache progress. */
+    boolean resumePaused(@Nullable String id) {
+        checkMainThread();
+        if (id == null || !isPausedDownload(id)) return false;
+        Download existing = find(id);
+        if (existing == null || existing.request == null) return false;
+        resume(id);
+        return true;
+    }
+
     /**
-     * Restarts one individually paused record from zero using its exact existing request id and
-     * cache identity. The durable journal is written before the pause flag is cleared or the
-     * Media3 record is removed, so a process stop at any later step still sweeps only this id's
-     * incomplete cache and adds the same request again. Other episodes and their pause flags are
-     * never touched; watch history is preserved.
+     * Restarts one paused record from zero using its exact existing request id and cache
+     * identity. The durable restart journal and group-pause exception are written together before
+     * the pause flag is cleared or the Media3 record is removed, so a process stop at any later
+     * step still sweeps only this id's incomplete cache and adds the same request again. Other
+     * episodes and their pause flags are never touched; watch history is preserved.
      */
     boolean restartPaused(@Nullable String id) {
         checkMainThread();
@@ -523,8 +573,9 @@ public final class OfflineDownloads {
         DownloadRequest request = existing.request;
         boolean wasSinglePaused = pendingStore.isSinglePaused(
                 id, existing.stopReason == STOP_REASON_PAUSED);
-        pendingStore.putRestart(request);
-        pendingStore.setSinglePaused(id, false);
+        boolean wasReleased = pendingStore.isReleasedFromGroupPause(id);
+        boolean releaseFromGroup = groupPaused(id);
+        pendingStore.putRestart(request, releaseFromGroup);
         Pending next = new Pending(request, null);
         Pending previous = pending.put(id, next);
         notifyPending(previous, null);
@@ -535,7 +586,7 @@ public final class OfflineDownloads {
         } catch (RuntimeException e) {
             if (pending.remove(id, next)) {
                 pendingStore.remove(id);
-                pendingStore.setSinglePaused(id, wasSinglePaused);
+                pendingStore.setEpisodePauseState(id, wasSinglePaused, wasReleased);
                 notifyPending(next, asException(e));
             }
             return false;
@@ -1067,7 +1118,8 @@ public final class OfflineDownloads {
      * Every add path goes through here. The current durable state decides the stop reason at the
      * moment media3 receives the request, so a pause that raced an asynchronous replace, journal
      * restore or retry cannot start the download. A single-episode pause is preserved unless it was
-     * explicitly resumed.
+     * explicitly resumed, and a whole-group pause covers every sibling except its durable
+     * single-episode release.
      */
     private void addDownload(DownloadRequest request) {
         manager.addDownload(request, stopReason(request.id, find(request.id)));
@@ -1076,9 +1128,9 @@ public final class OfflineDownloads {
     }
 
     private int stopReason(String id, @Nullable Download existing) {
-        if (singlePaused(id, existing)) return STOP_REASON_PAUSED;
-        if (groupPaused(id)) return STOP_REASON_SERIES_PAUSED;
-        return Download.STOP_REASON_NONE;
+        return OfflinePauseRules.stopReason(singlePaused(id, existing), groupPaused(id),
+                pendingStore.isReleasedFromGroupPause(id), STOP_REASON_PAUSED,
+                STOP_REASON_SERIES_PAUSED, Download.STOP_REASON_NONE);
     }
 
     private boolean singlePaused(String id, @Nullable Download existing) {

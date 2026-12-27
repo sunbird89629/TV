@@ -475,7 +475,10 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         OfflineDialogs.confirm(this, getString(R.string.downloads_confirm_title_restart),
                 getString(R.string.downloads_confirm_restart, title),
                 R.string.downloads_action_restart_download, () -> {
-                    OfflineSeriesDownloads.restartEpisode(this, groupId, episode.id());
+                    boolean accepted = OfflineSeriesDownloads.restartEpisode(this, groupId, episode.id());
+                    if (!accepted) {
+                        Toast.makeText(this, R.string.downloads_retry_hint, Toast.LENGTH_LONG).show();
+                    }
                     render();
                 });
     }
@@ -490,7 +493,11 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
                 return;
             }
             case PAUSE -> OfflineSeriesDownloads.pauseEpisode(this, group.id(), episodeId);
-            case RESUME -> OfflineSeriesDownloads.resumeEpisode(this, group.id(), episodeId);
+            case RESUME -> {
+                if (!OfflineSeriesDownloads.resumeEpisode(this, group.id(), episodeId)) {
+                    Toast.makeText(this, R.string.downloads_retry_hint, Toast.LENGTH_LONG).show();
+                }
+            }
             case RETRY, RESTORE -> {
                 retryEpisodes(group.id(), Collections.singletonList(episodeId));
                 return;
@@ -704,10 +711,11 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
     }
 
     private CharSequence episodeLabel(@Nullable OfflineSeriesStore.Episode episode, @Nullable Download record,
-                                      boolean groupPaused, boolean preparing) {
+                                      boolean groupPaused, boolean preparing, boolean released) {
         if (record == null) {
             if (episode == null) return "";
-            if (groupPaused && episode.state() == OfflineSeriesStore.State.PENDING) {
+            if (groupPaused && episode.state() == OfflineSeriesStore.State.PENDING
+                    && !(released && preparing)) {
                 return getString(R.string.downloads_paused);
             }
             return switch (episode.state()) {
@@ -890,7 +898,9 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
             TextView watch = row.findViewById(R.id.episode_watch);
             LinearProgressIndicator progress = row.findViewById(R.id.episode_progress);
             ImageView action = row.findViewById(R.id.episode_action);
-            ImageView restart = row.findViewById(R.id.episode_restart);
+            View pausedActionsView = row.findViewById(R.id.episode_paused_actions);
+            MaterialButton resumeButton = row.findViewById(R.id.episode_resume);
+            MaterialButton restartButton = row.findViewById(R.id.episode_restart);
             ImageView delete = row.findViewById(R.id.episode_delete);
 
             int parsed = OfflineEpisodeOrder.episodeNumber(episodeName(group, episode));
@@ -899,7 +909,8 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
                     record != null && record.state == Download.STATE_DOWNLOADING
                             ? R.color.offline_red : R.color.offline_black));
             title.setText(episodeName(group, episode));
-            CharSequence label = episodeLabel(episode, record, stats.groupPaused, stats.preparing);
+            boolean released = downloads != null && downloads.isReleasedFromGroupPause(episode.id());
+            CharSequence label = episodeLabel(episode, record, stats.groupPaused, stats.preparing, released);
             status.setText(join(label, record == null ? null : sizeText(record)));
             bindEpisodeSpeed(row, episode, record, stats.groupPaused);
             boolean playable = record != null && record.state == Download.STATE_COMPLETED;
@@ -919,8 +930,15 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
                                 ? R.color.offline_secondary : R.color.offline_red));
             }
 
+            OfflineEpisodeActionRules.State media = mediaState(record);
+            OfflineEpisodeActionRules.EpisodeState stored = storedState(episode);
+            boolean pausedRow = OfflineEpisodeActionRules.isPausedRow(media, stored, stats.groupPaused);
+            boolean busy = (downloads != null && downloads.isEpisodeBusy(episode.id()))
+                    || (record == null && released && stats.preparing);
+            boolean pausedActions = OfflineEpisodeActionRules.allowsPausedActions(
+                    pausedRow, stats.groupPaused, removed(group.id(), episode.id()), busy);
             EpisodeAction episodeAction = episodeAction(record, episode, stats.groupPaused, stats.preparing);
-            if (episodeAction == EpisodeAction.NONE) {
+            if (pausedRow || episodeAction == EpisodeAction.NONE) {
                 action.setVisibility(View.GONE);
                 action.setOnClickListener(null);
             } else {
@@ -930,18 +948,26 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
                 action.setOnClickListener(view -> onEpisodeAction(episodeAction, episode.id()));
             }
 
-            boolean pausedActions = OfflineEpisodeActionRules.allowsPausedActions(
-                    record != null && record.state == Download.STATE_STOPPED,
-                    stats.groupPaused, false, false);
-            if (restart != null) {
-                restart.setVisibility(pausedActions ? View.VISIBLE : View.GONE);
+            if (pausedActionsView != null) {
+                pausedActionsView.setVisibility(pausedActions ? View.VISIBLE : View.GONE);
+            }
+            if (resumeButton != null) {
+                if (pausedActions) {
+                    resumeButton.setContentDescription(getString(R.string.downloads_action_resume_download));
+                    resumeButton.setOnClickListener(view ->
+                            onEpisodeAction(EpisodeAction.RESUME, episode.id()));
+                } else {
+                    resumeButton.setOnClickListener(null);
+                }
+            }
+            if (restartButton != null) {
                 if (pausedActions) {
                     String currentGroupId = group.id();
-                    restart.setContentDescription(getString(R.string.downloads_action_restart_download));
-                    restart.setOnClickListener(view -> confirmRestartEpisode(currentGroupId, episode));
+                    restartButton.setContentDescription(getString(R.string.downloads_action_restart_download));
+                    restartButton.setOnClickListener(view -> confirmRestartEpisode(currentGroupId, episode));
                 } else {
-                    restart.setContentDescription(null);
-                    restart.setOnClickListener(null);
+                    restartButton.setContentDescription(null);
+                    restartButton.setOnClickListener(null);
                 }
             }
 

@@ -19,9 +19,15 @@ public class OfflineEpisodeActionRulesTest {
     }
 
     @Test
-    public void groupPausedRemovedBusyOrNonPausedEpisodeDoesNotAllowPausedActions() {
-        assertFalse(OfflineEpisodeActionRules.allowsPausedActions(
+    public void groupPausedEpisodeStillAllowsSingleResumeAndRestart() {
+        assertTrue(OfflineEpisodeActionRules.allowsPausedActions(
                 true, true, false, false));
+    }
+
+    @Test
+    public void removedBusyOrNonPausedEpisodeDoesNotAllowPausedActions() {
+        assertFalse(OfflineEpisodeActionRules.allowsPausedActions(
+                true, true, true, false));
         assertFalse(OfflineEpisodeActionRules.allowsPausedActions(
                 true, false, true, false));
         assertFalse(OfflineEpisodeActionRules.allowsPausedActions(
@@ -31,13 +37,41 @@ public class OfflineEpisodeActionRulesTest {
     }
 
     @Test
-    public void groupPauseDisablesEveryPrimaryRowAction() {
-        for (State state : State.values()) {
-            for (EpisodeState episode : EpisodeState.values()) {
-                assertEquals(Action.NONE, OfflineEpisodeActionRules.primary(
-                        state, episode, true, false));
-            }
-        }
+    public void pausedRowsIncludeStoppedRecordsAndGroupHeldPendingEpisodes() {
+        assertTrue(OfflineEpisodeActionRules.isPausedRow(
+                State.PAUSED, EpisodeState.QUEUED, false));
+        assertTrue(OfflineEpisodeActionRules.isPausedRow(
+                State.PAUSED, EpisodeState.QUEUED, true));
+        assertTrue(OfflineEpisodeActionRules.isPausedRow(
+                State.NONE, EpisodeState.PENDING, true));
+        assertFalse(OfflineEpisodeActionRules.isPausedRow(
+                State.NONE, EpisodeState.PENDING, false));
+        assertFalse(OfflineEpisodeActionRules.isPausedRow(
+                State.NONE, EpisodeState.FAILED, true));
+        assertFalse(OfflineEpisodeActionRules.isPausedRow(
+                State.COMPLETED, EpisodeState.QUEUED, true));
+        assertFalse(OfflineEpisodeActionRules.isPausedRow(
+                State.QUEUED, EpisodeState.QUEUED, true));
+    }
+
+    @Test
+    public void groupPauseKeepsPausedRowsActionableAndNonPausedRowsUnchanged() {
+        assertEquals(Action.RESUME, OfflineEpisodeActionRules.primary(
+                State.PAUSED, EpisodeState.QUEUED, true, false));
+        assertEquals(Action.RESUME, OfflineEpisodeActionRules.primary(
+                State.NONE, EpisodeState.PENDING, true, false));
+        assertEquals(Action.PAUSE, OfflineEpisodeActionRules.primary(
+                State.DOWNLOADING, EpisodeState.QUEUED, true, false));
+        assertEquals(Action.PAUSE, OfflineEpisodeActionRules.primary(
+                State.QUEUED, EpisodeState.QUEUED, true, false));
+        assertEquals(Action.NONE, OfflineEpisodeActionRules.primary(
+                State.COMPLETED, EpisodeState.QUEUED, true, false));
+        assertEquals(Action.NONE, OfflineEpisodeActionRules.primary(
+                State.FAILED, EpisodeState.FAILED, true, false));
+        assertEquals(Action.NONE, OfflineEpisodeActionRules.primary(
+                State.NONE, EpisodeState.FAILED, true, false));
+        assertEquals(Action.NONE, OfflineEpisodeActionRules.primary(
+                State.REMOVING, EpisodeState.QUEUED, true, false));
     }
 
     @Test
