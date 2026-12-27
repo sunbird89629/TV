@@ -414,8 +414,10 @@ public final class OfflineSeriesDownloads {
     }
 
     /**
-     * Resumes one exact episode. A whole-group pause is a guard: an episode action cannot bypass
-     * it. The caller should use {@link #resume(Context, String, List)} for the whole group.
+     * Resumes one exact individually paused episode while preserving its progress. A whole-group
+     * pause is a guard: an episode action cannot bypass it or clear the group pause. Other
+     * paused episodes stay paused; the caller should use {@link #resume(Context, String, List)}
+     * for the whole group.
      */
     public static void resumeEpisode(Context context, String groupId, String episodeId) {
         if (!isMain()) {
@@ -426,10 +428,37 @@ public final class OfflineSeriesDownloads {
         String id = normalize(episodeId);
         if (id.isEmpty()) return;
         OfflineSeriesStore store = store(context);
-        if (store != null && store.isPaused(key)) return;
+        if (store != null) {
+            if (store.isPaused(key) || store.isRemoved(key, id)) return;
+        }
         OfflineDownloads downloads = downloads(context);
         if (downloads == null) return;
+        if (downloads.isRemoved(id) || !downloads.isPausedDownload(id)) return;
         downloads.resume(id);
+    }
+
+    /**
+     * Restarts one exact individually paused episode from 0%. Only that episode's incomplete
+     * cache and Media3 record are cleared, then the same request identity is queued again; other
+     * episodes and their individual or group pause state are untouched. A whole-group pause is a
+     * guard and is never reset by a single-episode action.
+     */
+    public static void restartEpisode(Context context, String groupId, String episodeId) {
+        if (!isMain()) {
+            MAIN.post(() -> restartEpisode(context, groupId, episodeId));
+            return;
+        }
+        String key = normalize(groupId);
+        String id = normalize(episodeId);
+        if (id.isEmpty()) return;
+        OfflineSeriesStore store = store(context);
+        if (store != null) {
+            if (store.isPaused(key) || store.isRemoved(key, id)) return;
+        }
+        OfflineDownloads downloads = downloads(context);
+        if (downloads == null) return;
+        if (downloads.isRemoved(id) || !downloads.isPausedDownload(id)) return;
+        downloads.restartPaused(id);
     }
 
     /**

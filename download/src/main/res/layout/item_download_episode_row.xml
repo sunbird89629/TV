@@ -97,6 +97,15 @@
         android:contentDescription="@null" />
 
     <ImageButton
+        android:id="@+id/episode_restart"
+        android:layout_width="@dimen/offline_touch"
+        android:layout_height="@dimen/offline_touch"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@null"
+        android:src="@drawable/offline_ic_refresh"
+        android:visibility="gone" />
+
+    <ImageButton
         android:id="@+id/episode_delete"
         android:layout_width="@dimen/offline_touch"
         android:layout_height="@dimen/offline_touch"

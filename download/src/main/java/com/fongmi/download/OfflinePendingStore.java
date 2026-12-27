@@ -30,6 +30,7 @@ final class OfflinePendingStore {
     private static final String KEY = "request:";
     private static final String REMOVED = "removed:";
     private static final String PAUSED = "paused:";
+    private static final String RESTART = "restart:";
 
     private final SharedPreferences preferences;
 
@@ -38,14 +39,34 @@ final class OfflinePendingStore {
     }
 
     void put(DownloadRequest request) {
-        if (request == null) return;
+        String value = encode(request);
+        if (value == null) return;
+        preferences.edit().putString(key(request.id), value)
+                .remove(restartKey(request.id)).commit();
+    }
+
+    /**
+     * Journals an explicit paused-episode restart with its own flag. Recovery must remove the
+     * old record and sweep its cache prefix even though the replacement request has the same
+     * source and id, so a crash before removal cannot continue the partial progress.
+     */
+    void putRestart(DownloadRequest request) {
+        String value = encode(request);
+        if (value == null) return;
+        preferences.edit().putString(key(request.id), value)
+                .putBoolean(restartKey(request.id), true).commit();
+    }
+
+    @Nullable
+    private static String encode(@Nullable DownloadRequest request) {
+        if (request == null) return null;
         Parcel parcel = Parcel.obtain();
         try {
             request.writeToParcel(parcel, 0);
-            String value = Base64.encodeToString(parcel.marshall(), Base64.NO_WRAP);
-            preferences.edit().putString(key(request.id), value).commit();
+            return Base64.encodeToString(parcel.marshall(), Base64.NO_WRAP);
         } catch (RuntimeException ignored) {
             // The in-memory operation can still proceed. The journal is only a crash safety net.
+            return null;
         } finally {
             parcel.recycle();
         }
@@ -53,7 +74,7 @@ final class OfflinePendingStore {
 
     void remove(@Nullable String id) {
         if (id == null) return;
-        preferences.edit().remove(key(id)).commit();
+        preferences.edit().remove(key(id)).remove(restartKey(id)).commit();
     }
 
     /** Durable tombstone independent of whether the id ever appeared in a group. */
@@ -70,7 +91,8 @@ final class OfflinePendingStore {
         for (String id : ids) {
             if (id == null || !seen.add(id)) continue;
             if (changes == null) changes = preferences.edit();
-            changes.putBoolean(removedKey(id), true).remove(key(id)).remove(pausedKey(id));
+            changes.putBoolean(removedKey(id), true).remove(key(id)).remove(pausedKey(id))
+                    .remove(restartKey(id));
         }
         if (changes != null) changes.commit();
     }
@@ -105,6 +127,16 @@ final class OfflinePendingStore {
 
     boolean isSinglePaused(String id, boolean indexPaused) {
         return preferences.getBoolean(pausedKey(id), indexPaused);
+    }
+
+    boolean isRestart(@Nullable String id) {
+        return id != null && preferences.getBoolean(restartKey(id), false);
+    }
+
+    /** Keeps the request journal until the add settles, but the restart itself is now applied. */
+    void clearRestart(@Nullable String id) {
+        if (id == null || !isRestart(id)) return;
+        preferences.edit().remove(restartKey(id)).commit();
     }
 
     List<DownloadRequest> load() {
@@ -142,5 +174,9 @@ final class OfflinePendingStore {
 
     private static String pausedKey(String id) {
         return PAUSED + OfflineKeys.idToken(id);
+    }
+
+    private static String restartKey(String id) {
+        return RESTART + OfflineKeys.idToken(id);
     }
 }

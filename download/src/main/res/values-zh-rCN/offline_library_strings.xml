@@ -19,6 +19,8 @@
     <string name="downloads_action_play">离线播放</string>
     <string name="downloads_action_pause">暂停</string>
     <string name="downloads_action_resume">继续</string>
+    <string name="downloads_action_resume_download">继续下载</string>
+    <string name="downloads_action_restart_download">重新下载</string>
     <string name="downloads_action_retry">重试</string>
     <string name="downloads_action_remove">删除</string>
     <string name="downloads_confirm_remove">删除「%1$s」的下载数据？</string>
@@ -73,6 +75,8 @@
     <string name="downloads_waiting">等待中</string>
     <string name="downloads_clear_count">%1$d 项</string>
     <string name="downloads_play_all">播放全部</string>
+    <string name="downloads_confirm_title_restart">重新下载？</string>
+    <string name="downloads_confirm_restart">重新下载「%1$s」？将清除该集未完成的下载数据，并从 0% 重新开始。</string>
     <string name="downloads_confirm_title_remove">删除下载？</string>
     <string name="downloads_confirm_title_group">删除整剧？</string>
     <string name="downloads_confirm_title_clear">清除全部下载？</string>

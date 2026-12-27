@@ -492,6 +492,57 @@ public final class OfflineDownloads {
         startService();
     }
 
+    /**
+     * True only for one individually paused, non-removed record with no add/remove/prepare in
+     * flight and no whole-group pause covering it.
+     */
+    boolean isPausedDownload(@Nullable String id) {
+        checkMainThread();
+        if (id == null) return false;
+        Download existing = find(id);
+        boolean paused = existing != null && existing.request != null
+                && existing.state == Download.STATE_STOPPED;
+        boolean busy = Token.pending(id) || BatchToken.pending(id) || pending.containsKey(id)
+                || clearing.contains(id);
+        return OfflineEpisodeActionRules.allowsPausedActions(
+                paused, groupPaused(id), removedDownload(id), busy);
+    }
+
+    /**
+     * Restarts one individually paused record from zero using its exact existing request id and
+     * cache identity. The durable journal is written before the pause flag is cleared or the
+     * Media3 record is removed, so a process stop at any later step still sweeps only this id's
+     * incomplete cache and adds the same request again. Other episodes and their pause flags are
+     * never touched; watch history is preserved.
+     */
+    boolean restartPaused(@Nullable String id) {
+        checkMainThread();
+        if (id == null || !isPausedDownload(id)) return false;
+        Download existing = find(id);
+        if (existing == null || existing.request == null) return false;
+        DownloadRequest request = existing.request;
+        boolean wasSinglePaused = pendingStore.isSinglePaused(
+                id, existing.stopReason == STOP_REASON_PAUSED);
+        pendingStore.putRestart(request);
+        pendingStore.setSinglePaused(id, false);
+        Pending next = new Pending(request, null);
+        Pending previous = pending.put(id, next);
+        notifyPending(previous, null);
+        try {
+            // onDownloadRemoved sweeps this id's cache prefix, then finishReplace adds the same
+            // request with the current stop reason (Wi-Fi/network requirements stay on manager).
+            manager.removeDownload(id);
+        } catch (RuntimeException e) {
+            if (pending.remove(id, next)) {
+                pendingStore.remove(id);
+                pendingStore.setSinglePaused(id, wasSinglePaused);
+                notifyPending(next, asException(e));
+            }
+            return false;
+        }
+        return true;
+    }
+
     /** Retries a failed download. A changed request is treated as a clean refresh. */
     public void retry(DownloadRequest request) {
         if (request == null) return;
@@ -804,6 +855,7 @@ public final class OfflineDownloads {
             // superseded the one that triggered this removal.
             if (current.deferJournal()) pendingStore.put(current.request);
             addDownload(current.request);
+            pendingStore.clearRestart(current.request.id);
             current.cancelled = null;
             notifyPending(current, null);
         } catch (RuntimeException e) {
@@ -928,6 +980,8 @@ public final class OfflineDownloads {
                     if (existing != null) manager.removeDownload(request.id);
                     continue;
                 }
+                boolean restart = pendingStore.isRestart(request.id);
+                if (restart) pendingStore.setSinglePaused(request.id, false);
                 if (existing == null) {
                     Pending restored = new Pending(request, null);
                     pending.put(request.id, restored);
@@ -939,6 +993,12 @@ public final class OfflineDownloads {
                             MAIN.post(() -> finishReplace(restored));
                         }
                     });
+                    restoredPending = true;
+                } else if (restart) {
+                    // An interrupted restart must discard the old partial cache even though the
+                    // request has the same identity, so use the remove/sweep/re-add path.
+                    pending.put(request.id, new Pending(request, null));
+                    manager.removeDownload(request.id);
                     restoredPending = true;
                 } else if (sameSource(existing.request, request)
                         && existing.state != Download.STATE_REMOVING
@@ -1217,6 +1277,10 @@ public final class OfflineDownloads {
 
         private static void cancel(@Nullable String id) {
             if (id != null) VALUES.remove(id);
+        }
+
+        private static boolean pending(String id) {
+            return VALUES.containsKey(id);
         }
     }
 }

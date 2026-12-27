@@ -467,6 +467,19 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
                 });
     }
 
+    private void confirmRestartEpisode(String groupId, OfflineSeriesStore.Episode episode) {
+        if (downloads == null) return;
+        OfflineSeriesStore.Series group = findGroup();
+        if (group == null || !groupId.equals(group.id())) return;
+        String title = episodeName(group, episode);
+        OfflineDialogs.confirm(this, getString(R.string.downloads_confirm_title_restart),
+                getString(R.string.downloads_confirm_restart, title),
+                R.string.downloads_action_restart_download, () -> {
+                    OfflineSeriesDownloads.restartEpisode(this, groupId, episode.id());
+                    render();
+                });
+    }
+
     private void onEpisodeAction(EpisodeAction action, String episodeId) {
         OfflineSeriesStore.Series group = findGroup();
         if (group == null || action == EpisodeAction.NONE) return;
@@ -655,22 +668,38 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
 
     private EpisodeAction episodeAction(@Nullable Download record, @Nullable OfflineSeriesStore.Episode episode,
                                         boolean groupPaused, boolean preparing) {
-        if (groupPaused) return EpisodeAction.NONE;
-        if (record == null) {
-            if (episode == null) return EpisodeAction.NONE;
-            return switch (episode.state()) {
-                case FAILED -> EpisodeAction.RETRY;
-                case PENDING -> preparing ? EpisodeAction.NONE : EpisodeAction.RESTORE;
-                default -> EpisodeAction.NONE;
-            };
-        }
+        OfflineEpisodeActionRules.Action action = OfflineEpisodeActionRules.primary(
+                mediaState(record), storedState(episode), groupPaused, preparing);
+        return switch (action) {
+            case PLAY -> EpisodeAction.PLAY;
+            case PAUSE -> EpisodeAction.PAUSE;
+            case RESUME -> EpisodeAction.RESUME;
+            case RETRY -> EpisodeAction.RETRY;
+            case RESTORE -> EpisodeAction.RESTORE;
+            default -> EpisodeAction.NONE;
+        };
+    }
+
+    private static OfflineEpisodeActionRules.State mediaState(@Nullable Download record) {
+        if (record == null) return OfflineEpisodeActionRules.State.NONE;
         return switch (record.state) {
-            case Download.STATE_COMPLETED -> EpisodeAction.PLAY;
-            case Download.STATE_STOPPED -> EpisodeAction.RESUME;
-            case Download.STATE_FAILED -> episode != null && episode.state() == OfflineSeriesStore.State.SKIPPED
-                    ? EpisodeAction.NONE : EpisodeAction.RETRY;
-            case Download.STATE_REMOVING, Download.STATE_RESTARTING -> EpisodeAction.NONE;
-            default -> EpisodeAction.PAUSE;
+            case Download.STATE_COMPLETED -> OfflineEpisodeActionRules.State.COMPLETED;
+            case Download.STATE_DOWNLOADING -> OfflineEpisodeActionRules.State.DOWNLOADING;
+            case Download.STATE_STOPPED -> OfflineEpisodeActionRules.State.PAUSED;
+            case Download.STATE_FAILED -> OfflineEpisodeActionRules.State.FAILED;
+            case Download.STATE_REMOVING -> OfflineEpisodeActionRules.State.REMOVING;
+            case Download.STATE_RESTARTING -> OfflineEpisodeActionRules.State.RESTARTING;
+            default -> OfflineEpisodeActionRules.State.QUEUED;
+        };
+    }
+
+    private static OfflineEpisodeActionRules.EpisodeState storedState(@Nullable OfflineSeriesStore.Episode episode) {
+        if (episode == null) return OfflineEpisodeActionRules.EpisodeState.NONE;
+        return switch (episode.state()) {
+            case PENDING -> OfflineEpisodeActionRules.EpisodeState.PENDING;
+            case QUEUED -> OfflineEpisodeActionRules.EpisodeState.QUEUED;
+            case FAILED -> OfflineEpisodeActionRules.EpisodeState.FAILED;
+            case SKIPPED -> OfflineEpisodeActionRules.EpisodeState.SKIPPED;
         };
     }
 
@@ -861,6 +890,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
             TextView watch = row.findViewById(R.id.episode_watch);
             LinearProgressIndicator progress = row.findViewById(R.id.episode_progress);
             ImageView action = row.findViewById(R.id.episode_action);
+            ImageView restart = row.findViewById(R.id.episode_restart);
             ImageView delete = row.findViewById(R.id.episode_delete);
 
             int parsed = OfflineEpisodeOrder.episodeNumber(episodeName(group, episode));
@@ -898,6 +928,21 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
                 action.setImageResource(episodeAction.icon);
                 action.setContentDescription(getString(watched == null ? episodeAction.label : watched.playLabel()));
                 action.setOnClickListener(view -> onEpisodeAction(episodeAction, episode.id()));
+            }
+
+            boolean pausedActions = OfflineEpisodeActionRules.allowsPausedActions(
+                    record != null && record.state == Download.STATE_STOPPED,
+                    stats.groupPaused, false, false);
+            if (restart != null) {
+                restart.setVisibility(pausedActions ? View.VISIBLE : View.GONE);
+                if (pausedActions) {
+                    String currentGroupId = group.id();
+                    restart.setContentDescription(getString(R.string.downloads_action_restart_download));
+                    restart.setOnClickListener(view -> confirmRestartEpisode(currentGroupId, episode));
+                } else {
+                    restart.setContentDescription(null);
+                    restart.setOnClickListener(null);
+                }
             }
 
             boolean deletable = downloads != null && (record == null
@@ -948,7 +993,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         NONE(0, 0),
         PLAY(R.string.downloads_video_play, R.drawable.offline_ic_play),
         PAUSE(R.string.downloads_action_pause, R.drawable.offline_ic_pause),
-        RESUME(R.string.downloads_action_resume, R.drawable.offline_ic_play),
+        RESUME(R.string.downloads_action_resume_download, R.drawable.offline_ic_play),
         RETRY(R.string.downloads_action_retry, R.drawable.offline_ic_retry),
         RESTORE(R.string.series_ready_retry, R.drawable.offline_ic_retry);
 
