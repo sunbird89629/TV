@@ -43,6 +43,7 @@
     <string name="downloads_browse">Browse</string>
     <string name="downloads_settings">Download settings</string>
     <string name="downloads_failed_hint">%1$d failed · Tap to review</string>
+    <string name="downloads_duplicate_fallback">Task %1$d</string>
     <string name="downloads_episode_progress">%1$d/%2$d episodes · %3$d%%</string>
     <string name="downloads_series_episodes_title">Episodes</string>
     <string name="downloads_series_pause">Pause series</string>

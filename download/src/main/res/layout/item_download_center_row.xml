@@ -2,7 +2,7 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
-    android:layout_height="84dp"
+    android:layout_height="80dp"
     android:background="?attr/selectableItemBackground"
     android:focusable="true"
     android:gravity="center_vertical"
@@ -53,7 +53,7 @@
             android:id="@+id/row_progress"
             android:layout_width="112dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
+            android:layout_marginTop="5dp"
             android:max="100"
             app:indicatorColor="@color/offline_red"
             app:trackColor="@color/offline_track"
@@ -70,22 +70,22 @@
         android:layout_weight="1"
         android:orientation="vertical">
 
-        <LinearLayout
+        <com.google.android.flexbox.FlexboxLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            app:alignItems="center"
+            app:flexWrap="nowrap">
 
             <TextView
                 android:id="@+id/row_title"
-                android:layout_width="0dp"
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
                 android:ellipsize="end"
                 android:fontFamily="sans-serif-medium"
                 android:maxLines="1"
                 android:textColor="@color/offline_black"
-                android:textSize="14sp" />
+                android:textSize="14sp"
+                app:flexShrink="1" />
 
             <TextView
                 android:id="@+id/row_tag"
@@ -101,15 +101,29 @@
                 android:text="@string/offline_follow_tag"
                 android:textColor="@color/offline_white"
                 android:textSize="10sp"
-                android:visibility="gone" />
+                android:visibility="gone"
+                app:flexShrink="0" />
 
-        </LinearLayout>
+            <TextView
+                android:id="@+id/row_diff"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:maxWidth="96dp"
+                android:textColor="@color/offline_hint"
+                android:textSize="11sp"
+                android:visibility="gone"
+                app:flexShrink="0" />
+
+        </com.google.android.flexbox.FlexboxLayout>
 
         <TextView
             android:id="@+id/row_meta"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
+            android:layout_marginTop="3dp"
             android:ellipsize="end"
             android:maxLines="1"
             android:textColor="@color/offline_secondary"
@@ -142,7 +156,7 @@
     <ImageView
         android:layout_width="16dp"
         android:layout_height="16dp"
-        android:layout_marginStart="8dp"
+        android:layout_marginStart="12dp"
         android:contentDescription="@null"
         android:src="@drawable/offline_ic_chevron" />
 

@@ -43,6 +43,7 @@
     <string name="downloads_browse">去瀏覽</string>
     <string name="downloads_settings">下載設定</string>
     <string name="downloads_failed_hint">%1$d 集失敗 · 點擊查看</string>
+    <string name="downloads_duplicate_fallback">任務 %1$d</string>
     <string name="downloads_episode_progress">%1$d/%2$d 集 · %3$d%%</string>
     <string name="downloads_series_episodes_title">分集下載</string>
     <string name="downloads_series_pause">暫停本劇</string>

@@ -43,7 +43,8 @@ import java.util.concurrent.Executors;
 /**
  * Downloads centre: one flat row per series or single video, split into unfinished and completed
  * sections. Episodes live in {@link SeriesEpisodesActivity}; single records open their own detail
- * page. The top bar shows device storage, the aggregate transfer speed and a global pause/resume.
+ * page. The top bar keeps the aggregate transfer speed and settings, storage sits under the follow
+ * entry, and the task heading holds the queue counts with the global pause/resume on its right.
  */
 public final class DownloadListActivity extends AppCompatActivity implements DownloadManager.Listener {
 
@@ -67,6 +68,8 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
     private TextView storageUsage;
     private TextView speedValue;
     private TextView followSummary;
+    private View taskHeading;
+    private TextView taskCounts;
     private LinearProgressIndicator storageProgress;
     private MaterialButton pauseAll;
     private RowAdapter adapter;
@@ -112,6 +115,8 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
         speedValue = findViewById(R.id.speed_value);
         OfflineSpeedUi.bindTotal(speedValue, OfflineSpeedMonitor.emptySnapshot());
         followSummary = findViewById(R.id.follow_entry_summary);
+        taskHeading = findViewById(R.id.task_heading);
+        taskCounts = findViewById(R.id.task_heading_counts);
         pauseAll = findViewById(R.id.global_pause);
         list = findViewById(R.id.download_list);
         empty = findViewById(R.id.download_empty);
@@ -293,6 +298,7 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
         Comparator<CardRow> newestFirst = Comparator.comparingLong(CardRow::submittedAt).reversed();
         pending.sort(newestFirst);
         finished.sort(newestFirst);
+        applyDuplicateHints(pending, finished);
 
         int active = 0;
         int waiting = 0;
@@ -317,8 +323,6 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
 
         List<Row> rows = new ArrayList<>();
         if (!pending.isEmpty() || !finished.isEmpty()) {
-            rows.add(new HeaderRow(getString(R.string.downloads_section_tasks),
-                    getString(R.string.downloads_queue_summary, active, waiting, paused)));
             rows.addAll(pending);
             if (!finished.isEmpty()) {
                 rows.add(new HeaderRow(getString(R.string.downloads_section_completed), null));
@@ -327,6 +331,12 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
         }
         adapter.submit(rows);
         renderFollowSummary();
+        if (taskCounts != null) {
+            taskCounts.setText(getString(R.string.downloads_queue_summary, active, waiting, paused));
+        }
+        if (taskHeading != null) {
+            taskHeading.setVisibility(rows.isEmpty() ? View.GONE : View.VISIBLE);
+        }
 
         resumeMode = active == 0 && paused > 0;
         if (active == 0 && paused == 0) {
@@ -335,6 +345,56 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
             pauseAll.setVisibility(View.VISIBLE);
             pauseAll.setText(resumeMode ? R.string.downloads_resume_all : R.string.downloads_pause_all);
         }
+    }
+
+    private void applyDuplicateHints(List<CardRow> pending, List<CardRow> finished) {
+        List<CardRow> rows = new ArrayList<>(pending.size() + finished.size());
+        rows.addAll(pending);
+        rows.addAll(finished);
+        List<String> titles = new ArrayList<>(rows.size());
+        List<String> details = new ArrayList<>(rows.size());
+        for (CardRow row : rows) {
+            titles.add(cardTitle(row));
+            details.add(cardDetail(row));
+        }
+        DownloadCenterLabels.Hint[] hints = DownloadCenterLabels.hints(titles, details);
+        for (int i = 0; i < rows.size(); i++) {
+            DownloadCenterLabels.Hint hint = hints[i];
+            String text = null;
+            if (hint != null) {
+                text = hint.isFallback()
+                        ? getString(R.string.downloads_duplicate_fallback, hint.ordinal())
+                        : hint.metadata();
+            }
+            rows.get(i).setDuplicateHint(text);
+        }
+    }
+
+    private String cardTitle(CardRow row) {
+        if (row instanceof GroupRow group) {
+            String name = group.series().title();
+            return name == null || name.trim().isEmpty()
+                    ? getString(R.string.series_default_title) : name;
+        }
+        if (row instanceof RecordRow record) {
+            Download value = record.record();
+            return downloads == null || value.request == null
+                    ? (value.request == null ? "" : value.request.id) : downloads.title(value.request);
+        }
+        return "";
+    }
+
+    private String cardDetail(CardRow row) {
+        if (!(row instanceof GroupRow group)) return "";
+        String line = clean(group.series().line());
+        String quality = clean(group.series().quality());
+        if (line.isEmpty()) return quality;
+        if (quality.isEmpty() || line.equals(quality)) return line;
+        return getString(R.string.downloads_progress, line, quality);
+    }
+
+    private static String clean(String value) {
+        return value == null ? "" : value.trim();
     }
 
     private void renderFollowSummary() {
@@ -602,7 +662,19 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
     }
 
     private abstract static class CardRow extends Row {
+        @Nullable
+        private String duplicateHint;
+
         abstract long submittedAt();
+
+        @Nullable
+        private String duplicateHint() {
+            return duplicateHint;
+        }
+
+        private void setDuplicateHint(@Nullable String duplicateHint) {
+            this.duplicateHint = duplicateHint;
+        }
     }
 
     private static final class GroupRow extends CardRow {
@@ -749,13 +821,12 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
             TextView warning = row.findViewById(R.id.row_warning);
             LinearProgressIndicator progress = row.findViewById(R.id.row_progress);
 
-            String name = group.title();
-            title.setText(name == null || name.trim().isEmpty()
-                    ? getString(R.string.series_default_title) : name);
+            title.setText(cardTitle(item));
             boolean followed = followedGroups.contains(group.id());
             if (row.findViewById(R.id.row_tag) != null) {
                 row.findViewById(R.id.row_tag).setVisibility(followed ? View.VISIBLE : View.GONE);
             }
+            bindDuplicateHint(row, item);
             int percent = stats.total > 0 ? Math.round(stats.completed * 100f / stats.total) : 0;
             int statusRes = groupStatus(stats);
             if (followed && stats.hasWork() && !stats.groupPaused && statusRes != R.string.downloads_failed) {
@@ -809,7 +880,8 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
             TextView warning = row.findViewById(R.id.row_warning);
             LinearProgressIndicator progress = row.findViewById(R.id.row_progress);
 
-            title.setText(downloads == null ? record.request.id : downloads.title(record.request));
+            title.setText(cardTitle(item));
+            bindDuplicateHint(row, item);
             meta.setText(recordMeta(record));
             warning.setVisibility(View.GONE);
             boolean complete = record.state == Download.STATE_COMPLETED;
@@ -824,6 +896,15 @@ public final class DownloadListActivity extends AppCompatActivity implements Dow
             bindWatch(row, playId, watched, watched == null ? null : watched.label(DownloadListActivity.this));
             row.setOnClickListener(view -> VideoDetailActivity.start(DownloadListActivity.this, record.request.id));
             return row;
+        }
+
+        private void bindDuplicateHint(View row, CardRow item) {
+            TextView diff = row.findViewById(R.id.row_diff);
+            String hint = item.duplicateHint();
+            if (diff != null) {
+                diff.setText(hint == null ? "" : hint);
+                diff.setVisibility(hint == null || hint.isEmpty() ? View.GONE : View.VISIBLE);
+            }
         }
 
         private void bindWatch(View row, @Nullable String playId, @Nullable OfflineWatchHistory.Progress watched,
