@@ -8,7 +8,10 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
 import android.text.format.Formatter;
+import android.text.style.ForegroundColorSpan;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -37,6 +40,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /** Episodes of one series: per-episode state, pause/resume, retry/restore and removal. */
 public final class SeriesEpisodesActivity extends AppCompatActivity implements DownloadManager.Listener {
@@ -45,6 +49,9 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
 
     private static final String EXTRA_GROUP_ID = "group_id";
     static final String ACTION_OPEN_SERIES_EPISODES = "com.fongmi.download.action.OPEN_SERIES_EPISODES";
+    private static final Pattern OWN_EPISODE_PREFIX = Pattern.compile(
+            "(?i)^(?:第\\s*\\d{1,4}\\s*[集话話期回]|(?:episode|ep|e)\\.?\\s*\\d{1,4}\\b|"
+                    + "\\d{1,4}(?:\\s*[集话話期回])?(?:\\s|[·:：._-]|$))");
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final java.util.concurrent.ExecutorService reader = java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -280,7 +287,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         bindArtwork();
         titleView.setText(displayTitle(group));
         String labels = labels(group);
-        String count = getString(R.string.downloads_episode_count, stats.total);
+        String count = getString(R.string.downloads_task_count, stats.total);
         metaView.setText(labels.isEmpty() ? count : getString(R.string.downloads_progress, labels, count));
         stateView.setText(stateLine(stats));
         countView.setText(count);
@@ -826,6 +833,11 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         return OfflineEpisodeOrder.episodeName(group, episode);
     }
 
+    private static boolean hasOwnEpisodePrefix(OfflineEpisodeOrder.RowTitle title) {
+        return !title.generic() && !title.text().isEmpty()
+                && OWN_EPISODE_PREFIX.matcher(title.text()).find();
+    }
+
     private void bindEpisodeSpeed(View row, OfflineSeriesStore.Episode episode,
                                   @Nullable Download record, boolean groupPaused) {
         TextView speed = row.findViewById(R.id.episode_speed);
@@ -904,15 +916,43 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
             MaterialButton restartButton = row.findViewById(R.id.episode_restart);
             ImageView delete = row.findViewById(R.id.episode_delete);
 
-            int parsed = OfflineEpisodeOrder.episodeNumber(episodeName(group, episode));
-            number.setText(parsed > 0 ? String.format(Locale.getDefault(), "%02d", parsed) : "•");
+            OfflineEpisodeOrder.RowTitle rowTitle =
+                    OfflineEpisodeOrder.rowTitle(episodeName(group, episode));
+            boolean released = downloads != null && downloads.isReleasedFromGroupPause(episode.id());
+            CharSequence label = episodeLabel(episode, record, stats.groupPaused, stats.preparing, released);
+            CharSequence size = record == null ? null : sizeText(record);
+            OfflineEpisodeActionRules.State media = mediaState(record);
+            OfflineEpisodeActionRules.EpisodeState stored = storedState(episode);
+            boolean pausedRow = OfflineEpisodeActionRules.isPausedRow(media, stored, stats.groupPaused);
+            boolean busy = (downloads != null && downloads.isEpisodeBusy(episode.id()))
+                    || (record == null && released && stats.preparing);
+            boolean pausedActions = OfflineEpisodeActionRules.allowsPausedActions(
+                    pausedRow, stats.groupPaused, removed(group.id(), episode.id()), busy);
+
             number.setTextColor(ContextCompat.getColor(SeriesEpisodesActivity.this,
                     record != null && record.state == Download.STATE_DOWNLOADING
                             ? R.color.offline_red : R.color.offline_black));
-            title.setText(episodeName(group, episode));
-            boolean released = downloads != null && downloads.isReleasedFromGroupPause(episode.id());
-            CharSequence label = episodeLabel(episode, record, stats.groupPaused, stats.preparing, released);
-            status.setText(join(label, record == null ? null : sizeText(record)));
+            boolean generic = rowTitle.generic();
+            boolean showNumber = !pausedRow && !generic && !hasOwnEpisodePrefix(rowTitle);
+            number.setVisibility(showNumber ? View.VISIBLE : View.GONE);
+            number.setText(!showNumber ? "" : rowTitle.number() >= 0
+                    ? String.format(Locale.getDefault(), "%02d", rowTitle.number()) : "•");
+
+            String heading = generic ? getString(R.string.series_episode_number, rowTitle.number()) : rowTitle.text();
+            if (pausedRow && generic && label.length() > 0) {
+                SpannableStringBuilder firstLine = new SpannableStringBuilder(
+                        getString(R.string.downloads_progress, heading, label.toString()));
+                firstLine.setSpan(new ForegroundColorSpan(ContextCompat.getColor(
+                                SeriesEpisodesActivity.this, R.color.offline_secondary)),
+                        firstLine.length() - label.length(), firstLine.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                title.setText(firstLine);
+                status.setVisibility(size == null || size.length() == 0 ? View.GONE : View.VISIBLE);
+                status.setText(size);
+            } else {
+                title.setText(heading);
+                status.setVisibility(View.VISIBLE);
+                status.setText(join(label, size));
+            }
             bindEpisodeSpeed(row, episode, record, stats.groupPaused);
             boolean playable = record != null && record.state == Download.STATE_COMPLETED;
             OfflineWatchHistory.Progress watched = playable && downloads != null
@@ -931,13 +971,6 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
                                 ? R.color.offline_secondary : R.color.offline_red));
             }
 
-            OfflineEpisodeActionRules.State media = mediaState(record);
-            OfflineEpisodeActionRules.EpisodeState stored = storedState(episode);
-            boolean pausedRow = OfflineEpisodeActionRules.isPausedRow(media, stored, stats.groupPaused);
-            boolean busy = (downloads != null && downloads.isEpisodeBusy(episode.id()))
-                    || (record == null && released && stats.preparing);
-            boolean pausedActions = OfflineEpisodeActionRules.allowsPausedActions(
-                    pausedRow, stats.groupPaused, removed(group.id(), episode.id()), busy);
             EpisodeAction episodeAction = episodeAction(record, episode, stats.groupPaused, stats.preparing);
             if (pausedRow || episodeAction == EpisodeAction.NONE) {
                 action.setVisibility(View.GONE);

@@ -12,6 +12,8 @@ final class OfflineEpisodeOrder {
     private static final Pattern EXPLICIT_NUMBER = Pattern.compile("第\\s*(\\d{1,4})\\s*[集话話期回]");
     private static final Pattern MARKED_NUMBER = Pattern.compile("(?i)\\b(?:episode|ep|e)\\.?\\s*(\\d{1,4})\\b");
     private static final Pattern BARE_NUMBER = Pattern.compile("(?<!\\d)(\\d{1,3})(?!\\d)");
+    private static final Pattern GENERIC_TITLE =
+            Pattern.compile("^(?:第\\s*)?(\\d+)(?:\\s*[集话話期回])?$");
 
     private OfflineEpisodeOrder() {
     }
@@ -67,6 +69,22 @@ final class OfflineEpisodeOrder {
         return last;
     }
 
+    /**
+     * Separates generic episode labels (a bare number or a "第 N 集" style label, with or
+     * without leading zeroes) from titles that carry their own meaning. Generic labels are
+     * rendered from their normalized number only, while meaningful titles keep their text even
+     * when they also contain an episode number (for example "特别篇 01").
+     */
+    static RowTitle rowTitle(String title) {
+        String trimmed = title == null ? "" : title.trim();
+        Matcher generic = GENERIC_TITLE.matcher(trimmed);
+        if (generic.matches()) {
+            int number = parseNumber(generic.group(1));
+            if (number >= 0) return new RowTitle(trimmed, number, true);
+        }
+        return new RowTitle(trimmed, episodeNumber(trimmed), false);
+    }
+
     private static int firstNumber(Pattern pattern, String title) {
         Matcher matcher = pattern.matcher(title);
         return matcher.find() ? parseNumber(matcher.group(1)) : -1;
@@ -81,5 +99,8 @@ final class OfflineEpisodeOrder {
     }
 
     private record NumberedEpisode(int number, OfflineSeriesStore.Episode episode) {
+    }
+
+    record RowTitle(String text, int number, boolean generic) {
     }
 }

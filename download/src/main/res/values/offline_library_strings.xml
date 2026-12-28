@@ -72,6 +72,7 @@
     <string name="downloads_info_status">Status</string>
     <string name="downloads_clear_all_hint">Downloads are stored on this device and removed when the app is uninstalled.</string>
     <string name="downloads_episode_count">%1$d episodes</string>
+    <string name="downloads_task_count">%1$d download tasks</string>
     <string name="downloads_waiting">Waiting</string>
     <string name="downloads_clear_count">%1$d items</string>
     <string name="downloads_play_all">Play all</string>

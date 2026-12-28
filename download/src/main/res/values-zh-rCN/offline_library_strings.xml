@@ -72,6 +72,7 @@
     <string name="downloads_info_status">状态</string>
     <string name="downloads_clear_all_hint">下载内容保存在本机，卸载应用会一并删除</string>
     <string name="downloads_episode_count">共 %1$d 集</string>
+    <string name="downloads_task_count">%1$d 个下载任务</string>
     <string name="downloads_waiting">等待中</string>
     <string name="downloads_clear_count">%1$d 项</string>
     <string name="downloads_play_all">播放全部</string>
