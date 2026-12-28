@@ -38,7 +38,7 @@ public final class OfflineGestureLayer extends View {
 
         boolean onSeekStart();
 
-        void onSeekPreview(long deltaMs);
+        void onSeekPreview(float displacementX);
 
         void onSeekEnd(boolean commit);
 
@@ -56,8 +56,6 @@ public final class OfflineGestureLayer extends View {
     private static final long ACCUMULATE_WINDOW_MS = 900L;
     private static final long HOLD_DELAY_MS = 500L;
     private static final int STEP_SECONDS = 10;
-    /** Matches the online player's horizontal seek sensitivity. */
-    private static final long SEEK_MS_PER_PIXEL = 50L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final int touchSlop;
@@ -228,7 +226,7 @@ public final class OfflineGestureLayer extends View {
     }
 
     private void dispatchSeek(float displacementX) {
-        if (listener != null) listener.onSeekPreview(Math.round(displacementX * (double) SEEK_MS_PER_PIXEL));
+        if (listener != null) listener.onSeekPreview(displacementX);
     }
 
     @Override
@@ -272,6 +270,15 @@ public final class OfflineGestureLayer extends View {
         handler.removeCallbacks(finishAccumulation);
         resetScheduled = true;
         handler.postDelayed(finishAccumulation, ACCUMULATE_WINDOW_MS);
+    }
+
+    @Override
+    protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
+        super.onSizeChanged(width, height, oldWidth, oldHeight);
+        if ((tracking || mode != Mode.PENDING)
+                && (width != oldWidth || height != oldHeight)) {
+            cancelAll();
+        }
     }
 
     @Override

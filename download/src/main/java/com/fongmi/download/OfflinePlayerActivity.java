@@ -95,6 +95,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     private TextView adjustFeedbackLabel;
     private ProgressBar adjustFeedbackProgress;
     private TextView holdSpeedFeedback;
+    private TextView seekPreview;
     private AudioManager audioManager;
     private boolean adjustingBrightness;
     private float adjustInitialBrightness;
@@ -162,6 +163,8 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     private boolean ended;
     private boolean dragging;
     private long swipeStartMs = C.TIME_UNSET;
+    private boolean swipeLandscape;
+    private int swipeWidth;
     private boolean settingsOpen;
     private boolean episodesOpen;
 
@@ -226,6 +229,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         adjustFeedbackLabel = findViewById(R.id.adjust_feedback_label);
         adjustFeedbackProgress = findViewById(R.id.adjust_feedback_progress);
         holdSpeedFeedback = findViewById(R.id.player_hold_speed_feedback);
+        seekPreview = findViewById(R.id.player_seek_preview);
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         bindPortraitControls();
         bindFullscreenControls();
@@ -800,7 +804,10 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         if (player == null) return;
         long duration = player.getDuration();
         if (duration != C.TIME_UNSET && duration > 0) durationMs = duration;
-        if (dragging) return;
+        if (dragging) {
+            if (swipeLandscape) updateTimeTexts(player.getCurrentPosition());
+            return;
+        }
         long current = player.getCurrentPosition();
         long buffered = player.getBufferedPosition();
         position = current;
@@ -810,11 +817,20 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     }
 
     private void updateProgressUi(long displayPosition) {
+        updateSeekBars(displayPosition);
+        updateTimeTexts(clampToDuration(displayPosition));
+    }
+
+    private void updateSeekBars(long displayPosition) {
         long duration = Math.max(0, durationMs);
-        long clamped = Math.max(0, Math.min(duration > 0 ? duration : displayPosition, displayPosition));
+        long clamped = clampToDuration(displayPosition);
         portraitSeekBar.setProgress(clamped, duration, bufferedMs);
         fullscreenSeekBar.setProgress(clamped, duration, bufferedMs);
-        updateTimeTexts(clamped);
+    }
+
+    private long clampToDuration(long displayPosition) {
+        long duration = Math.max(0, durationMs);
+        return Math.max(0, Math.min(duration > 0 ? duration : displayPosition, displayPosition));
     }
 
     private void updateTimeTexts(long displayPosition) {
@@ -1024,6 +1040,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         stopHoldSpeed();
         gestureLayer.cancelAll();
         hideAdjustFeedbackNow();
+        hideSeekPreview();
         seekFeedback.hideNow();
         cancelHide();
         episodesOpen = false;
@@ -1045,6 +1062,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         dragging = false;
         gestureLayer.cancelAll();
         hideAdjustFeedbackNow();
+        hideSeekPreview();
         updateDragGesturesEnabled();
         if (enable) {
             previousOrientation = getRequestedOrientation();
@@ -1133,27 +1151,77 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         stopHoldSpeed();
         long duration = player.getDuration();
         if (duration <= 0L) return false;
+        boolean landscape = isLandscapeLayout();
+        int width = landscape ? effectiveLandscapeSeekWidth() : 0;
+        if (landscape && width <= 0) return false;
         durationMs = duration;
-        swipeStartMs = player.getCurrentPosition();
+        swipeStartMs = Math.max(0L, Math.min(duration, player.getCurrentPosition()));
+        swipeLandscape = landscape;
+        swipeWidth = width;
         dragging = true;
         hideAdjustFeedbackNow();
+        hideSeekPreview();
         showControls();
         return true;
     }
 
     @Override
-    public void onSeekPreview(long deltaMs) {
+    public void onSeekPreview(float displacementX) {
         if (swipeStartMs == C.TIME_UNSET) return;
-        position = Math.max(0L, Math.min(durationMs, swipeStartMs + deltaMs));
-        updateProgressUi(position);
+        long deltaMs = swipeLandscape
+                ? OfflineSeekMath.landscapeDeltaMs(displacementX, swipeWidth)
+                : OfflineSeekMath.portraitDeltaMs(displacementX);
+        position = OfflineSeekMath.targetMs(swipeStartMs, deltaMs, durationMs);
+        if (swipeLandscape) {
+            updateSeekBars(position);
+            showSeekPreview(position);
+        } else {
+            updateProgressUi(position);
+        }
     }
 
     @Override
     public void onSeekEnd(boolean commit) {
-        if (swipeStartMs == C.TIME_UNSET) return;
+        if (swipeStartMs == C.TIME_UNSET) {
+            hideSeekPreview();
+            return;
+        }
         long targetMs = commit ? position : swipeStartMs;
         swipeStartMs = C.TIME_UNSET;
+        swipeLandscape = false;
+        swipeWidth = 0;
+        hideSeekPreview();
         finishScrub(targetMs, commit);
+    }
+
+    private boolean isLandscapeLayout() {
+        Configuration config = getResources().getConfiguration();
+        if (config.orientation == Configuration.ORIENTATION_LANDSCAPE) return true;
+        if (config.orientation == Configuration.ORIENTATION_PORTRAIT) return false;
+        return root != null && root.getWidth() > root.getHeight();
+    }
+
+    /** Effective landscape gesture/video width, excluding system bar and cutout insets. */
+    private int effectiveLandscapeSeekWidth() {
+        if (gestureLayer != null && gestureLayer.getWidth() > 0) return gestureLayer.getWidth();
+        if (playerView != null && playerView.getWidth() > 0) return playerView.getWidth();
+        if (root != null && root.getWidth() > 0) return root.getWidth();
+        return 0;
+    }
+
+    private void showSeekPreview(long targetMs) {
+        if (seekPreview == null) return;
+        long offsetMs = OfflineSeekMath.actualOffsetMs(swipeStartMs, targetMs);
+        String text = getString(R.string.offline_player_seek_preview,
+                formatTime(targetMs), formatTime(durationMs), OfflineSeekMath.offsetLabel(offsetMs));
+        if (!text.contentEquals(seekPreview.getText())) seekPreview.setText(text);
+        if (seekPreview.getVisibility() != View.VISIBLE) seekPreview.setVisibility(View.VISIBLE);
+    }
+
+    private void hideSeekPreview() {
+        if (seekPreview != null && seekPreview.getVisibility() != View.GONE) {
+            seekPreview.setVisibility(View.GONE);
+        }
     }
 
     @Override
@@ -1334,6 +1402,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         stopHoldSpeed();
         gestureLayer.cancelAll();
         hideAdjustFeedbackNow();
+        hideSeekPreview();
         if (fullscreen) hideSystemUi();
         updateControlsVisibility();
         ViewCompat.requestApplyInsets(root);
@@ -1342,8 +1411,13 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (!hasFocus) stopHoldSpeed();
-        else if (fullscreen) hideSystemUi();
+        if (!hasFocus) {
+            stopHoldSpeed();
+            if (swipeStartMs != C.TIME_UNSET) gestureLayer.cancelAll();
+            hideSeekPreview();
+        } else if (fullscreen) {
+            hideSystemUi();
+        }
     }
 
     @Override
@@ -1365,6 +1439,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         episodesOpen = false;
         gestureLayer.cancelAll();
         hideAdjustFeedbackNow();
+        hideSeekPreview();
         updateDragGesturesEnabled();
         queue = null;
         loadRecord(currentId, position, playWhenReady);
@@ -1378,6 +1453,8 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
     @Override
     protected void onPause() {
         stopHoldSpeed();
+        gestureLayer.cancelAll();
+        hideSeekPreview();
         super.onPause();
     }
 
@@ -1390,6 +1467,7 @@ public final class OfflinePlayerActivity extends AppCompatActivity implements Of
         gestureLayer.cancelAll();
         cancelHide();
         hideAdjustFeedbackNow();
+        hideSeekPreview();
         seekFeedback.hideNow();
         savePosition();
         if (player != null) {
