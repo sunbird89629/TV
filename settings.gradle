@@ -30,3 +30,4 @@ include ':quickjs'
 include ':thunder'
 include ':updater'
 rootProject.name = "TV"
+include ':ai-agent'

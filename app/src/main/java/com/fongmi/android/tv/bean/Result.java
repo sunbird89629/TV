@@ -121,24 +121,36 @@ public class Result implements Parcelable {
         in.readList(this.types, Class.class.getClassLoader());
     }
 
+    private transient boolean malformed;
+
+    public boolean isMalformed() {
+        return malformed;
+    }
+
+    private static Result malformed() {
+        Result result = empty();
+        result.malformed = true;
+        return result;
+    }
+
     public static Result objectFrom(String str) {
         try {
             return App.gson().fromJson(str, Result.class);
         } catch (Exception e) {
-            return empty();
+            return malformed();
         }
     }
 
     public static Result fromJson(String str) {
         Result result = objectFrom(str);
-        return result == null ? empty() : result.trans();
+        return result == null ? malformed() : result.trans();
     }
 
     public static Result fromXml(String str) {
         try {
             return new Persister().read(Result.class, str, false).trans();
         } catch (Exception e) {
-            return empty();
+            return malformed();
         }
     }
 

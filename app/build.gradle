@@ -132,6 +132,7 @@ dependencies {
     leanbackImplementation libs.leanback
     leanbackImplementation libs.androidautosize
     mobileImplementation project(':download')
+    mobileImplementation project(':ai-agent')
     mobileImplementation libs.biometric
     mobileImplementation libs.zxing.android.embedded
     annotationProcessor libs.room.compiler

@@ -401,10 +401,14 @@ public class SiteApi {
 
     @NonNull
     public static Result searchContent(@NonNull Site site, @NonNull String keyword, boolean quick, @NonNull String page) throws Exception {
-        return track(site.getKey(), "searchContent", keyword, () -> searchContentBody(site, keyword, quick, page));
+        return track(site.getKey(), "searchContent", keyword, () -> searchContentBody(site, keyword, quick, page, true));
     }
 
-    private static Result searchContentBody(Site site, String keyword, boolean quick, String page) throws Exception {
+    public static Result searchTitles(Site site, String title) throws Exception {
+        return searchContentBody(site, title, false, "1", false);
+    }
+
+    private static Result searchContentBody(Site site, String keyword, boolean quick, String page, boolean pictures) throws Exception {
         keyword = Trans.convert(keyword, site.getLang());
         SpiderDebug.log("search", "site=%s,keyword=%s,quick=%s,page=%s", site.getName(), keyword, quick, page);
         boolean hasPage = !page.equals("1");
@@ -421,7 +425,8 @@ public class SiteApi {
             searchContent = call(site, params);
         }
         SpiderDebug.log("search", searchContent);
-        Result result = spider ? Result.fromJson(searchContent) : fetchPic(site, Result.fromType(site.getType(), searchContent));
+        Result result = spider ? Result.fromJson(searchContent) : Result.fromType(site.getType(), searchContent);
+        if (!spider && pictures) result = fetchPic(site, result);
         for (Vod vod : result.getList()) vod.setSite(site);
         return result;
     }

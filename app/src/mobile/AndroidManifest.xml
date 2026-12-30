@@ -21,6 +21,10 @@
         android:enableOnBackInvokedCallback="@bool/enable_predictive_back"
         tools:replace="android:enableOnBackInvokedCallback">
 
+        <activity android:name=".ui.fragment.MobileAgentActivity"
+            android:exported="false" android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
         <activity
             android:name=".ui.activity.HomeActivity"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation"

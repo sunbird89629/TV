@@ -86,6 +86,10 @@ public class SearchFragment extends BaseFragment implements MenuProvider, WordAd
 
     @Override
     protected void initView() {
+        mBinding.aiAgentEntry.setOnClickListener(v -> {
+            Util.hideKeyboard(mBinding.keyword);
+            startActivity(new android.content.Intent(requireActivity(), MobileAgentActivity.class));
+        });
         setRecyclerView();
         checkKeyword();
         search();
