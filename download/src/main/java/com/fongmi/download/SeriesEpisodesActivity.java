@@ -4,7 +4,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
-import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -80,7 +79,6 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
     private MaterialButton retryButton;
     private MaterialButton restoreButton;
     private MaterialButton deleteButton;
-    private View deleteSpace;
     private EpisodeAdapter adapter;
     private List<Download> records = Collections.emptyList();
     private Map<String, Download> recordsById = Collections.emptyMap();
@@ -130,10 +128,10 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         retryButton = findViewById(R.id.series_retry);
         restoreButton = findViewById(R.id.series_restore);
         deleteButton = findViewById(R.id.series_delete);
-        deleteSpace = findViewById(R.id.series_delete_space);
         list = findViewById(R.id.series_list);
         adapter = new EpisodeAdapter();
         list.setAdapter(adapter);
+        new SeriesHeader(this);
         try {
             series = new OfflineSeriesStore(this);
         } catch (RuntimeException ignored) {
@@ -374,9 +372,6 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
         playAllButton.setBackgroundTintList(ColorStateList.valueOf(resumable ? track : black));
         playAllButton.setTextColor(resumable ? black : white);
         playAllButton.setIconResource(resumable ? 0 : R.drawable.offline_ic_play);
-        deleteSpace.setVisibility(resumable ? View.VISIBLE : View.GONE);
-        deleteButton.setBackgroundTintList(ColorStateList.valueOf(resumable ? Color.TRANSPARENT : track));
-        deleteButton.setIconResource(resumable ? R.drawable.offline_ic_trash : 0);
         GroupAction action = groupAction(stats);
         if (allDone || action == GroupAction.NONE) {
             pauseButton.setVisibility(View.GONE);
