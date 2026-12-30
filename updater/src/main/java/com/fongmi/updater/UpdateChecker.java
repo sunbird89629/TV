@@ -29,7 +29,9 @@ public final class UpdateChecker {
         if (releasesJson == null || releasesJson.isEmpty()) return null;
         Github.Release release = Github.findUpdate(releasesJson, host.versionName(), filename);
         if (release == null) return null;
-        String notes = Github.getNotes(release.body(), host.flavor());
+        String notes = "mobile".equals(host.flavor())
+                ? Github.getMobileNotes(release.body())
+                : Github.getNotes(release.body(), host.flavor());
         UpdatePackage update = new UpdatePackage(release.version(), release.url(), release.size(), release.digest());
         File cached = verifyCachedApk(context, update, host);
         return new Result(update, notes, cached);

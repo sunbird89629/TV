@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.appcompat.widget.LinearLayoutCompat xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@drawable/dlg_bg_sheet"
+    android:background="@drawable/update_sheet"
     android:clipToPadding="false"
     android:orientation="vertical"
     android:paddingBottom="16dp">
@@ -24,21 +24,27 @@
         android:layout_marginTop="14dp"
         android:layout_marginEnd="20dp"
         android:fontFamily="sans-serif-medium"
-        android:textColor="@color/dlg_black"
-        android:textSize="16sp"
+        android:textColor="@color/update_foreground"
+        android:textSize="18sp"
         tools:text="@string/update_version" />
 
-    <com.google.android.material.textview.MaterialTextView
-        android:id="@+id/update_desc"
+    <androidx.core.widget.NestedScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:layout_weight="1"
         android:layout_marginStart="20dp"
-        android:layout_marginTop="14dp"
         android:layout_marginEnd="20dp"
-        android:lineSpacingExtra="6dp"
-        android:textColor="@color/dlg_black"
-        android:textSize="14sp"
-        tools:text="• 追剧改为自动定时检查更新，无需再选择检查频率" />
+        android:layout_marginTop="14dp">
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/update_desc"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:lineSpacingExtra="4dp"
+            android:textColor="@color/update_foreground"
+            android:textColorLink="@color/update_link"
+            android:textSize="14sp" />
+    </androidx.core.widget.NestedScrollView>
 
     <androidx.appcompat.widget.LinearLayoutCompat
         android:id="@+id/update_status"
@@ -62,7 +68,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:textColor="@color/dlg_secondary"
+                android:textColor="@color/update_secondary"
                 android:textSize="12sp"
                 tools:text="@string/update_downloading" />
 
@@ -72,7 +78,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
                 android:fontFeatureSettings="tnum"
-                android:textColor="@color/dlg_secondary"
+                android:textColor="@color/update_secondary"
                 android:textSize="12sp"
                 tools:text="34%" />
 
@@ -84,8 +90,8 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:max="100"
-            app:indicatorColor="@color/dlg_black"
-            app:trackColor="@color/dlg_track"
+            app:indicatorColor="@color/update_foreground"
+            app:trackColor="@color/update_track"
             app:trackCornerRadius="2dp"
             app:trackStopIndicatorSize="0dp"
             app:trackThickness="4dp" />
@@ -106,13 +112,13 @@
             android:layout_width="0dp"
             android:layout_height="44dp"
             android:layout_weight="1"
-            android:backgroundTint="@color/dlg_track"
+            android:backgroundTint="@color/update_track"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:minHeight="0dp"
             android:text="@string/dialog_negative"
             android:textAllCaps="false"
-            android:textColor="@color/dlg_black"
+            android:textColor="@color/update_foreground"
             android:textSize="14sp"
             app:cornerRadius="22dp" />
 
@@ -126,16 +132,16 @@
             android:layout_width="0dp"
             android:layout_height="44dp"
             android:layout_weight="1"
-            android:backgroundTint="@color/dlg_black"
+            android:backgroundTint="@color/update_foreground"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:minHeight="0dp"
             android:text="@string/update_confirm"
             android:textAllCaps="false"
-            android:textColor="@color/dlg_white"
+            android:textColor="@color/update_surface"
             android:textSize="14sp"
             app:cornerRadius="22dp" />
 
     </androidx.appcompat.widget.LinearLayoutCompat>
 
-</androidx.appcompat.widget.LinearLayoutCompat>
+</LinearLayout>

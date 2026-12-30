@@ -43,6 +43,26 @@ public final class Github {
         return selected;
     }
 
+    // Keep Markdown intact for mobile. The TV dialog still consumes plain text.
+    static String getMobileNotes(String body) {
+        if (body == null) return "";
+        StringBuilder chapter = new StringBuilder();
+        boolean found = false;
+        for (String line : body.split("\\r?\\n")) {
+            String text = line.trim();
+            if (!found) {
+                if (text.equals("## 更新内容")) found = true;
+                else if (text.startsWith("# 手機版 ") || text.startsWith("# 電視版 ")) {
+                    return getNotes(body, "mobile");
+                }
+            } else {
+                if (text.startsWith("# ") || text.startsWith("## ")) break;
+                chapter.append(line).append('\n');
+            }
+        }
+        return found ? chapter.toString().trim() : body.trim();
+    }
+
     public static String getNotes(String body, String flavor) {
         if (body == null) return "";
         String heading = "leanback".equals(flavor) ? "# 電視版 " : "# 手機版 ";

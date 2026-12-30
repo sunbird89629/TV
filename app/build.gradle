@@ -134,6 +134,8 @@ dependencies {
     mobileImplementation project(':download')
     mobileImplementation project(':ai-agent')
     mobileImplementation libs.biometric
+    mobileImplementation "io.noties.markwon:core:4.6.2"
+    mobileImplementation "io.noties.markwon:image-glide:4.6.2"
     mobileImplementation libs.zxing.android.embedded
     annotationProcessor libs.room.compiler
     annotationProcessor libs.eventbus.annotation.processor

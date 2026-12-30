@@ -1,0 +1,7 @@
+<resources>
+    <color name="update_surface">#FFFFFF</color>
+    <color name="update_foreground">#131416</color>
+    <color name="update_track">#EBEDF0</color>
+    <color name="update_secondary">#606268</color>
+    <color name="update_link">#155BB0</color>
+</resources>

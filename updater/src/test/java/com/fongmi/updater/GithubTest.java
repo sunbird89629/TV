@@ -186,4 +186,37 @@ public class GithubTest {
     public void getNotesFallsBackToTrimmedBody() {
         assertEquals("plain notes\nsecond line", Github.getNotes("  plain notes\nsecond line  ", "mobile"));
     }
+
+    @Test
+    public void mobilePreservesMarkdownAndStopsBeforeAssets() {
+        String content = "### 🚀 标题\n\n- **说明**\n  - `示例`\n\n![图](https://example.org/a.png)";
+        String body = "手机版\n## 更新内容\n" + content + "\n\n## 安装包\nfile.apk\n## SHA-256\nhash";
+        assertEquals(content, Github.getMobileNotes(body.replace("\n", "\r\n")));
+        assertEquals("", Github.getMobileNotes("## 更新内容\n\n## SHA-256\nhash"));
+        assertEquals("第一行\n第二行", Github.getMobileNotes("第一行\n第二行"));
+        assertEquals("• 手机", Github.getMobileNotes("# 手機版 8\n- 手机\n# 電視版 8\n- 电视"));
+    }
+
+    @Test
+    public void mobileReadsAllFourChangesFrom8016() {
+        String body = """
+                手机版 8.0.16（versionCode 816）
+
+                ## 更新内容
+                - 使用区间下载时，默认选到当前线路的最后一集，仍可手动修改结束集。
+                - 下载中心、下载详情等页面的标题栏都能看到总下载速度，不用返回下载中心查看。
+                - 下载中的分集会在进度旁显示各自的下载速度，暂停后仍保留进度。
+                - 点击下载通知可打开对应任务或下载中心；点击离线播放通知可回到当前播放，保留进度和暂停状态。
+
+                ## 安装包
+                - `mobile-arm64_v8a.apk`：arm64-v8a 设备（推荐）
+                - `mobile-armeabi_v7a.apk`：armeabi-v7a 设备
+
+                ## SHA-256
+                - `mobile-arm64_v8a.apk`: `8699c48c34b133098759669b1d6ba438db09ee29af070d6392cb0301b03a31a4`
+                - `mobile-armeabi_v7a.apk`: `134c1c4a8adbd570d5c16b13f842d35325cdc86898b2d081303e5fc7aaae1816`
+                """;
+        assertEquals(body.substring(body.indexOf("- 使用区间"), body.indexOf("## 安装包")).trim(),
+                Github.getMobileNotes(body));
+    }
 }

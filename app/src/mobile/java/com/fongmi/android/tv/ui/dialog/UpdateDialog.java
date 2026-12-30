@@ -61,8 +61,13 @@ public class UpdateDialog extends BaseBottomSheetDialog {
 
     @Override
     protected void initView() {
+        if (getDialog() instanceof BottomSheetDialog sheet) {
+            int height = requireActivity().getWindow().getDecorView().getHeight();
+            if (height == 0) height = getResources().getDisplayMetrics().heightPixels;
+            sheet.getBehavior().setMaxHeight((int) (height * 0.88f));
+        }
         binding.updateTitle.setText(requireArguments().getString("title"));
-        binding.updateDesc.setText(requireArguments().getString("desc"));
+        UpdateNotes.bind(binding.updateDesc, requireArguments().getString("desc", ""));
         int baseBottom = binding.getRoot().getPaddingBottom();
         ViewCompat.setOnApplyWindowInsetsListener(binding.getRoot(), (view, insets) -> {
             int bottom = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
@@ -87,7 +92,7 @@ public class UpdateDialog extends BaseBottomSheetDialog {
             if (window != null) window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             FrameLayout sheet = sheetDialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
             if (sheet != null) {
-                sheet.setBackgroundResource(R.drawable.dlg_bg_sheet);
+                sheet.setBackgroundResource(R.drawable.update_sheet);
                 ViewGroup.LayoutParams params = sheet.getLayoutParams();
                 if (params != null) {
                     params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
@@ -155,8 +160,8 @@ public class UpdateDialog extends BaseBottomSheetDialog {
                 ? getString(R.string.update_pause_percent, percent) : confirmText);
         binding.updateConfirm.setEnabled(!verifying);
         binding.updateConfirm.setBackgroundTintList(ColorStateList.valueOf(ContextCompat.getColor(requireContext(),
-                verifying ? R.color.dlg_track : R.color.dlg_black)));
+                verifying ? R.color.update_track : R.color.update_foreground)));
         binding.updateConfirm.setTextColor(ContextCompat.getColor(requireContext(),
-                verifying ? R.color.dlg_secondary : R.color.dlg_white));
+                verifying ? R.color.update_secondary : R.color.update_surface));
     }
 }
