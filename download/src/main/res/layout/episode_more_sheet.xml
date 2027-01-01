@@ -1,0 +1,41 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:paddingHorizontal="8dp"
+    android:paddingBottom="10dp">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="@drawable/episode_sheet_background"
+        android:divider="@drawable/episode_sheet_divider"
+        android:showDividers="middle"
+        android:paddingHorizontal="12dp"
+        android:paddingTop="16dp"
+        android:paddingBottom="8dp">
+        <TextView
+            android:id="@+id/episode_sheet_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingBottom="12dp"
+            android:gravity="center"
+            android:maxLines="2"
+            android:ellipsize="end"
+            android:textStyle="bold"
+            android:textColor="@color/offline_black"
+            android:textSize="14sp" />
+        <Button
+            android:id="@+id/episode_sheet_restart"
+            style="@style/OfflineEpisodeSheetAction"
+            android:text="@string/downloads_action_restart_download" />
+        <Button
+            android:id="@+id/episode_sheet_delete"
+            style="@style/OfflineEpisodeSheetAction"
+            android:textColor="@color/offline_red"
+            android:text="@string/downloads_video_delete" />
+        <Button
+            android:id="@+id/episode_sheet_cancel"
+            style="@style/OfflineEpisodeSheetAction"
+            android:text="@android:string/cancel" />
+    </LinearLayout>
+</FrameLayout>

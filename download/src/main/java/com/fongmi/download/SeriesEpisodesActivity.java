@@ -965,7 +965,7 @@ public final class SeriesEpisodesActivity extends AppCompatActivity implements D
                     replacing || downloads != null && downloads.freshRequested(id));
             holder.more.setVisibility(deletable ? View.VISIBLE : View.INVISIBLE);
             holder.more.setContentDescription(heading + " " + getString(R.string.episode_more));
-            holder.more.setOnClickListener(deletable ? v -> EpisodeMoreMenu.show(v,
+            holder.more.setOnClickListener(deletable ? v -> EpisodeMoreMenu.show(v, heading,
                     restart ? () -> confirmRestartEpisode(key, episode) : null,
                     () -> confirmDeleteEpisode(episode, recordFor(id))) : null);
             row.setClickable(playable);
