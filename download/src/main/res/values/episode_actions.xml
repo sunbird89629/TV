@@ -1,0 +1,8 @@
+<resources>
+    <string name="episode_series_pause">Pause all</string>
+    <string name="episode_series_resume">Resume all</string>
+    <string name="episode_retry_failed">Retry failed</string>
+    <string name="episode_play_all">Play all</string>
+    <string name="episode_more">More</string>
+    <string name="episode_retrying">Retrying</string>
+</resources>

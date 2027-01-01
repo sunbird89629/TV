@@ -1,0 +1,2 @@
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:insetTop="6dp" android:insetBottom="6dp" android:drawable="@drawable/offline_bg_pill_light"/>

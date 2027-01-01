@@ -45,7 +45,7 @@
                     android:layout_gravity="bottom"
                     android:paddingStart="16dp"
                     android:paddingEnd="12dp"
-                    android:minHeight="240dp"
+                    android:minHeight="200dp"
                     android:gravity="bottom"
                     android:paddingTop="64dp"
                     android:paddingBottom="4dp">
@@ -112,6 +112,7 @@
                         android:textSize="12sp" />
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/series_open_online"
+                        android:layout_gravity="end"
                         style="@style/Widget.Material3.Button.TextButton"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -218,7 +219,7 @@
                     android:minHeight="40dp"
                     android:paddingTop="4dp"
                     android:paddingBottom="4dp"
-                    android:text="@string/downloads_play_all"
+                    android:text="@string/episode_play_all"
                     android:visibility="gone"
                     app:iconGravity="textStart"
                     app:iconPadding="4dp"
@@ -238,7 +239,7 @@
                     android:minHeight="40dp"
                     android:paddingTop="4dp"
                     android:paddingBottom="4dp"
-                    android:text="@string/downloads_series_pause"
+                    android:text="@string/episode_series_pause"
                     app:layout_flexShrink="1" />
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/series_retry"
@@ -253,7 +254,7 @@
                     android:minHeight="40dp"
                     android:paddingTop="4dp"
                     android:paddingBottom="4dp"
-                    android:text="@string/downloads_retry_failed"
+                    android:text="@string/episode_retry_failed"
                     android:visibility="gone"
                     app:layout_flexShrink="1" />
                 <com.google.android.material.button.MaterialButton
@@ -298,34 +299,6 @@
                     app:iconSize="14dp"
                     app:iconTint="@color/offline_red"
                     app:layout_flexShrink="1" />
-            </com.google.android.flexbox.FlexboxLayout>
-            <com.google.android.flexbox.FlexboxLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:paddingStart="@dimen/offline_screen_padding"
-                android:paddingTop="8dp"
-                android:paddingEnd="@dimen/offline_screen_padding"
-                android:paddingBottom="8dp"
-                app:alignItems="center"
-                app:flexWrap="wrap"
-                android:background="@color/offline_white"
-                app:justifyContent="space_between">
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:fontFamily="sans-serif-medium"
-                    android:maxLines="2"
-                    android:text="@string/downloads_series_episodes_title"
-                    android:textColor="@color/offline_black"
-                    android:textSize="14sp" />
-                <TextView
-                    android:id="@+id/series_count"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:maxLines="2"
-                    android:textColor="@color/offline_secondary"
-                    android:textSize="12sp" />
             </com.google.android.flexbox.FlexboxLayout>
         </com.google.android.material.appbar.AppBarLayout>
         <ListView

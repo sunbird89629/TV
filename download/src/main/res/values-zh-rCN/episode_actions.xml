@@ -1,0 +1,8 @@
+<resources>
+    <string name="episode_series_pause">全部暂停</string>
+    <string name="episode_series_resume">全部继续</string>
+    <string name="episode_retry_failed">重试失败项</string>
+    <string name="episode_play_all">全部播放</string>
+    <string name="episode_more">更多</string>
+    <string name="episode_retrying">重试中</string>
+</resources>
