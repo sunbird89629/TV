@@ -127,4 +127,23 @@ public class OfflineEpisodeActionRulesTest {
         assertEquals(Action.NONE, OfflineEpisodeActionRules.primary(
                 State.NONE, EpisodeState.NONE, false, false));
     }
+
+    @Test
+    public void restartOnlyUnfinishedAndNotAlreadyReplacing() {
+        for (State state : State.values()) {
+            boolean eligible = state == State.QUEUED || state == State.DOWNLOADING
+                    || state == State.PAUSED || state == State.FAILED || state == State.NONE;
+            assertEquals(state.name(), eligible, OfflineEpisodeActionRules.canRestart(state, EpisodeState.QUEUED, false, false));
+            assertFalse(OfflineEpisodeActionRules.canRestart(state, EpisodeState.QUEUED, true, false));
+            assertFalse(OfflineEpisodeActionRules.canRestart(state, EpisodeState.QUEUED, false, true));
+            assertFalse(OfflineEpisodeActionRules.canRestart(state, EpisodeState.SKIPPED, false, false));
+        }
+    }
+
+    @Test
+    public void restartCanResolveUnindexedPreparationOrFailure() {
+        assertTrue(OfflineEpisodeActionRules.canRestart(State.NONE, EpisodeState.PENDING, false, false));
+        assertTrue(OfflineEpisodeActionRules.canRestart(State.NONE, EpisodeState.FAILED, false, false));
+        assertFalse(OfflineEpisodeActionRules.canRestart(State.NONE, EpisodeState.NONE, false, false));
+    }
 }
