@@ -308,6 +308,13 @@ public final class OfflineSeriesDownloads {
     }
 
     /** True while a batch, resume or retry worker is running for this group. */
+    static boolean preparingEpisode(String key, String id) {
+        Attempt current = ACTIVE_BATCHES.get(key);
+        Attempt next = RERUN.get(key);
+        return current != null && find(current.batch(), id) != null
+                || next != null && find(next.batch(), id) != null;
+    }
+
     public static boolean isPreparing(String groupId) {
         String key = normalize(groupId);
         return !key.isEmpty() && PREPARING.contains(key);
@@ -422,7 +429,7 @@ public final class OfflineSeriesDownloads {
         if (downloads == null) return;
         boolean groupPaused = store != null && store.isPaused(key);
         if (groupPaused && !downloads.isReleasedFromGroupPause(id)) return;
-        downloads.cancelSeriesPrepare(id);
+        downloads.invalidatePreparation(id);
         downloads.pause(id);
     }
 
@@ -445,6 +452,13 @@ public final class OfflineSeriesDownloads {
         OfflineDownloads downloads = downloads(context);
         if (downloads == null || downloads.isRemoved(id)) return false;
         Download record = downloads.download(id);
+        if ((record == null || record.state == Download.STATE_FAILED) && downloads.heldPreparation(id)) {
+            Batch retry = store == null ? null : storedBatch(store, key, List.of(id));
+            if (retry == null) return false;
+            downloads.releasePreparation(id);
+            submit(context, key, attempt(key, retry));
+            return true;
+        }
         if (record != null) {
             if (record.state != Download.STATE_STOPPED) return false;
             return downloads.resumePaused(id);
@@ -460,7 +474,7 @@ public final class OfflineSeriesDownloads {
     }
 
     /**
-     * Restarts one exact paused episode from 0% while keeping its siblings paused. A stopped
+     * Restarts one exact unfinished episode from 0% while keeping its siblings paused. A stopped
      * record journals its restart and group-pause release atomically, then clears only its
      * incomplete cache and Media3 record before queuing the same identity again. A stored pending
      * episode under a whole-group pause is released and prepared alone; first add sweeps any
@@ -479,19 +493,19 @@ public final class OfflineSeriesDownloads {
         OfflineDownloads downloads = downloads(context);
         if (downloads == null || downloads.isRemoved(id)) return false;
         Download record = downloads.download(id);
-        if (record != null) {
-            if (record.state != Download.STATE_STOPPED) return false;
-            return downloads.restartPaused(id);
-        }
-        if (downloads.isEpisodeBusy(id) || store == null) return false;
-        if (!store.isPaused(key)) return false;
-        if (episodeState(store, key, id) != OfflineSeriesStore.State.PENDING) return false;
+        if (store == null || !groupIds(store, key).contains(id) || downloads.replacing(id)) return false;
+        OfflineSeriesStore.State state = episodeState(store, key, id);
+        if (state == null || state == OfflineSeriesStore.State.SKIPPED) return false;
+        if (record != null && record.state != Download.STATE_FAILED) return downloads.restartEpisode(id);
         Batch batch = storedBatch(store, key, List.of(id));
-        if (batch == null) return false;
+        if (batch == null) return record != null && downloads.restartEpisode(id);
+        if (downloads.freshRequested(id)) return false;
+        downloads.prepareFresh(id);
         downloads.discardPendingJournal(id);
-        downloads.releaseFromGroupPause(id);
-        submit(context, key, attempt(key, batch));
-        return true;
+        downloads.releasePreparation(id);
+        if (submit(context, key, attempt(key, batch)) || preparingEpisode(key, id)) return true;
+        downloads.finishPreparation(id, OfflineDownloads.removalEpoch(id));
+        return false;
     }
 
     /**
@@ -612,6 +626,8 @@ public final class OfflineSeriesDownloads {
                     // A single batch must not stop the preparation thread for later batches.
                 } finally {
                     MAIN.post(() -> {
+                        OfflineDownloads engine = downloads(target);
+                        if (engine != null) removals.forEach(engine::finishPreparation);
                         ACTIVE_BATCHES.remove(key);
                         PREPARING.remove(key);
                         Attempt next = RERUN.remove(key);
@@ -760,7 +776,7 @@ public final class OfflineSeriesDownloads {
             if (groupPausedFor(context, store, groupId, id)
                     || invalidated(groupId, attempt.epoch())) break;
             try {
-                if (isRemoved(store, groupId, id) || downloads.isRemoved(id)) continue;
+                if (isRemoved(store, groupId, id) || downloads.isRemoved(id) || downloads.heldPreparation(id)) continue;
                 if (removed(removals, id)) {
                     update(store, groupId, id, OfflineSeriesStore.State.PENDING);
                     continue;

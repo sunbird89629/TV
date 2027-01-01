@@ -563,18 +563,58 @@ public final class OfflineDownloads {
     }
 
     /**
-     * Restarts one paused record from zero using its exact existing request id and cache
+     * Restarts one unfinished record from zero using its exact existing request id and cache
      * identity. The durable restart journal and group-pause exception are written together before
      * the pause flag is cleared or the Media3 record is removed, so a process stop at any later
      * step still sweeps only this id's incomplete cache and adds the same request again. Other
      * episodes and their pause flags are never touched; watch history is preserved.
      */
-    boolean restartPaused(@Nullable String id) {
+    boolean restartEpisode(@Nullable String id) {
         checkMainThread();
-        if (id == null || !isPausedDownload(id)) return false;
+        if (id == null || removedDownload(id) || replacing(id)) return false;
         Download existing = find(id);
-        if (existing == null || existing.request == null) return false;
-        DownloadRequest request = existing.request;
+        if (existing == null || existing.request == null || existing.state == Download.STATE_COMPLETED
+                || existing.state == Download.STATE_REMOVING || existing.state == Download.STATE_RESTARTING) return false;
+        invalidatePreparation(id);
+        return restartRequest(existing, existing.request);
+    }
+
+    // Only the preparation generation requested by this episode may force replacement.
+    private final java.util.Map<String, Long> freshRequests = new java.util.HashMap<>();
+
+    boolean freshRequested(String id) {
+        return freshRequests.containsKey(id);
+    }
+
+    void finishPreparation(String id, long epoch) {
+        freshRequests.remove(id, epoch);
+    }
+
+    boolean heldPreparation(String id) {
+        return pendingStore.isSinglePaused(id, false);
+    }
+
+    void releasePreparation(String id) {
+        pendingStore.setEpisodePauseState(id, false, groupPaused(id));
+    }
+
+    void prepareFresh(String id) {
+        invalidatePreparation(id);
+        freshRequests.put(id, removalEpoch(id));
+    }
+
+    boolean replacing(String id) {
+        return pending.containsKey(id) || clearing.contains(id);
+    }
+
+    void invalidatePreparation(String id) {
+        freshRequests.remove(id);
+        RemovalEpoch.bump(id);
+        cancelSeriesPrepare(id);
+    }
+
+    private boolean restartRequest(Download existing, DownloadRequest request) {
+        String id = request.id;
         boolean wasSinglePaused = pendingStore.isSinglePaused(
                 id, existing.stopReason == STOP_REASON_PAUSED);
         boolean wasReleased = pendingStore.isReleasedFromGroupPause(id);
@@ -675,6 +715,7 @@ public final class OfflineDownloads {
     }
 
     private void removeNow(String id) {
+        freshRequests.remove(id);
         RemovalEpoch.bump(id);
         Token.cancel(id);
         BatchToken.cancel(id);
@@ -755,6 +796,11 @@ public final class OfflineDownloads {
             callback.accept(null);
             return;
         }
+        if (series && existing != null && existing.state == Download.STATE_FAILED && freshRequests.remove(request.id) != null) {
+            boolean accepted = restartRequest(existing, request);
+            callback.accept(accepted ? null : new IllegalStateException("Restart rejected"));
+            return;
+        }
         if (existing != null && sameSource(existing.request, request)) {
             int state = existing.state;
             if (state == Download.STATE_FAILED || state == Download.STATE_STOPPED
@@ -818,13 +864,7 @@ public final class OfflineDownloads {
         notifyPending(previous, null);
         if (!next.deferJournal()) pendingStore.put(request);
         clearing.add(request.id);
-        sweeper.execute(() -> {
-            try {
-                OfflineKeys.sweep(cache, request.id);
-            } finally {
-                MAIN.post(() -> finishReplace(next));
-            }
-        });
+        sweepForReplacement(next);
     }
 
     private void add(DownloadRequest request, @Nullable Consumer<Exception> callback) {
@@ -877,11 +917,27 @@ public final class OfflineDownloads {
             pendingStore.remove(download.request.id);
             return;
         }
+        sweepForReplacement(waiting);
+    }
+
+    private void sweepForReplacement(Pending waiting) {
+        String id = waiting.request.id;
         sweeper.execute(() -> {
             try {
-                OfflineKeys.sweep(cache, waiting.request.id);
-            } finally {
+                OfflineKeys.sweep(cache, id);
+                String prefix = OfflineKeys.prefix(id);
+                for (String key : cache.getKeys()) {
+                    if (key.startsWith(prefix)) throw new IllegalStateException("Incomplete cache removal");
+                }
                 MAIN.post(() -> finishReplace(waiting));
+            } catch (RuntimeException error) {
+                MAIN.post(() -> {
+                    clearing.remove(id);
+                    Pending failed = pending.remove(id);
+                    pendingStore.remove(id);
+                    notifyPending(failed, error);
+                    new OfflineSeriesStore(context).recordTransferFailure(id, OfflineSeriesStore.Reason.PREPARATION_FAILED);
+                });
             }
         });
     }
@@ -1056,13 +1112,7 @@ public final class OfflineDownloads {
                     Pending restored = new Pending(request, null, null, true);
                     pending.put(request.id, restored);
                     clearing.add(request.id);
-                    sweeper.execute(() -> {
-                        try {
-                            OfflineKeys.sweep(cache, request.id);
-                        } finally {
-                            MAIN.post(() -> finishReplace(restored));
-                        }
-                    });
+                    sweepForReplacement(restored);
                     restoredPending = true;
                 } else if (restart) {
                     // An interrupted restart must discard the old partial cache even though the

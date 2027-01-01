@@ -19,6 +19,15 @@ public final class OfflineEpisodeActionRules {
         NONE, PENDING, QUEUED, FAILED, SKIPPED
     }
 
+    public static boolean canRestart(State media, EpisodeState stored, boolean removed, boolean replacing) {
+        if (removed || replacing || stored == EpisodeState.SKIPPED) return false;
+        return switch (media) {
+            case QUEUED, DOWNLOADING, PAUSED, FAILED -> true;
+            case NONE -> stored != EpisodeState.NONE;
+            default -> false;
+        };
+    }
+
     /** One row's primary action. Paused rows additionally expose resume and restart. */
     public enum Action {
         NONE, PLAY, PAUSE, RESUME, RETRY, RESTORE
